@@ -43,18 +43,22 @@ The rules apply to human prose. They do not change the exact stdout text, field 
 
 ### 3. A guided request without a model call
 
-`REQUEST_TEMPLATE` already has the sections Goal, Limits and Tests of success. The guide asks one question for each section,
-and it shows a short example. It then shows the request and asks the operator to confirm it. The request file stays the owner;
-`prepare` binds it as today. An empty answer for Tests of success gives a warning, because the Scout then has no check to plan.
+The page asks for an idea in one field and offers fields for the limits and the tests of success. The request file stays the owner;
+`prepare` binds it as today. If the operator skips the questions and gives no test of success, the guide gives a warning,
+because the Scout then has no check to plan.
 
 ### 4. Questions before the draft
 
-The Scout makes one `clarify` call before the draft. The call uses the same role, model, restrictions and context as the draft.
-The output is JSON: `questions`, with 0 to 5 entries. Each entry has a question, 2 to 4 options and the recommended option.
+The command `aegean clarify --run ID` makes one call before the draft, after `prepare` and the pilot authorisation.
+The call uses the same role, model, effort, restrictions and context as the draft. Claude is the only provider.
+The output is JSON: `questions`, with 0 to 5 entries. Each entry has a question, a reason, 2 to 4 options and the recommended option.
+The Claude CLI gets the JSON schema and returns the value in `structured_output`. The present reader reads `result` only, so the role needs a reader for that field.
 
 - If there are no questions, the guide continues to the draft.
-- The guide asks each question with `select`. The recommended option is first. The guide also offers "Other" and "Let the Scout decide".
-- The guide writes the answers to `clarifications.md` in the run directory. The draft input is the request, then the answers.
+- The command writes the questions to a private file in the run directory. `aegean edit --run ID` shows them, with the recommended options selected.
+  The operator can write another answer or select "Let the Scout decide". Over SSH, the guide asks the same questions with `select`.
+- The page saves the answers to `clarifications.md` in the run directory. The request does not change, because `prepare` and the authorisation bind it.
+  The draft input is the request, then the answers.
 - The run records the digest of the questions and the answers. The approval shows the request and the answers together.
 - The operator can skip the clarification. Then no model call occurs.
 
@@ -115,7 +119,7 @@ The operator answered these decisions on 26 November 2026. The answers do not ap
 3. **Redraft limit.** One redraft for each run. A second redraft suggests that the request needs a new run. *Accepted.*
 4. **Summary-only review.** *Accepted, with a condition:* the page gives the first sentence of each requirement (decision 6).
 
-On 1 December 2026 the operator added these answers. They do not approve implementation, and the text above does not yet include them.
+On 1 December 2026 the operator added these answers. They do not approve implementation. Design sections 3 and 4 above include answers 5 to 8.
 
 5. **Place of the questions.** In the browser page of the [specification editor](../specification-editor/design.md#9-the-question-step).
 6. **Who asks.** Claude first, Codex later.

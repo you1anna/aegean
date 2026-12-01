@@ -1,6 +1,6 @@
 # Tasks
 
-This checklist does not grant implementation, release or pilot approval. Groups 1, 2 to 4, and 5 are one pull request each.
+This checklist does not grant implementation, release or pilot approval. Groups 1, 2 to 4, 5 and 6 are one pull request each.
 Before each pull request, run `npm ci`, `npm run check` and `npm test` with the pinned Node runtime.
 
 ## 0. Approval
@@ -25,7 +25,7 @@ Before each pull request, run `npm ci`, `npm run check` and `npm test` with the 
 
 ## 3. Page
 
-- [ ] 3.1 Add `web/` with its compiler settings and the pinned CodeMirror packages, extend the build script and copy `dist/web` in the test fixture. Verify `npm run check`, the import guard and the installed file list.
+- [ ] 3.1 Add `web/` with its compiler settings, add the pinned CodeMirror packages to `dependencies` (the installer omits development packages), extend the build script and copy `dist/web` in the test fixture. Verify `npm run check`, the import guard and the installed file list.
 - [ ] 3.2 Add the documents, the outline, the CodeMirror text and the automatic save. Verify with the browser script (DevTools protocol, no new package): exact text, saved state, a failed save and one key below 50 ms at 49 KB.
 - [ ] 3.3 Add the reader panel, faults and warnings. Verify a fault that appears, leads to its line and goes.
 - [ ] 3.4 Add comparison, restore and the conflict choice. Verify each choice with the browser script.
@@ -41,7 +41,14 @@ Before each pull request, run `npm ci`, `npm run check` and `npm test` with the 
 - [ ] 5.1 Open a new request in the editor. Verify exact text, private mode, the unchanged template and the 60,000-byte limit.
 - [ ] 5.2 Update the request section in OPERATIONS. Verify the described steps against the guide.
 
-## 6. Pilot
+## 6. Question screen
 
-- [ ] 6.1 With the operator's approval, install between runs and run `aegean qualify`. Verify `aegean doctor --require prerequisites`.
-- [ ] 6.2 Run one pilot and record the [measures](design.md#measures-of-success) in `docs/PILOT-NOTES.md`. Verify that the entry states what one run does not establish.
+This group needs policy `0.9.0` and the question call of the [guided specification](../guided-specification/tasks.md), task group 3.
+
+- [ ] 6.1 Show the questions of a requested run, and save the answers to their own file from a base digest. Verify recommended answers, own text with line breaks, a stop, a drafted run, and that the request keeps its digest.
+- [ ] 6.2 Open the question screen from the guide after `aegean clarify`. Verify with the scripted guide: no questions, a skip, a refused admission, an interruption and SSH.
+
+## 7. Pilot
+
+- [ ] 7.1 With the operator's approval, install between runs and run `aegean qualify`. Verify `aegean doctor --require prerequisites`.
+- [ ] 7.2 Run one pilot and record the [measures](design.md#measures-of-success) in `docs/PILOT-NOTES.md`. Verify that the entry states what one run does not establish.

@@ -20,14 +20,16 @@ Run `npm ci`, `npm run check` and `npm test` with the pinned Node runtime before
 
 ## 2. Guided request
 
-- [ ] 2.1 Ask one question for each request section in the guide. Test empty, long and cancelled answers.
-- [ ] 2.2 Show the request and ask for a confirmation before `prepare`. Test that `prepare` gets the exact text.
+- [ ] 2.1 Ask for an idea in one field of the request document of the specification editor. Test empty, long and cancelled requests.
+- [ ] 2.2 Save the request on Finish. Test that `prepare` gets the exact text, and the warning for skipped questions without a test of success.
 
 ## 3. Questions before the draft
 
-- [ ] 3.1 Add the clarify prompt and its output schema in `src/domain/scout.ts`. Test valid, empty, too many and malformed outputs.
-- [ ] 3.2 Add the clarify call through the existing admission control and role adapter. Test that a refused admission makes no process start.
-- [ ] 3.3 Ask each question in the guide. Write `clarifications.md` atomically. Test interruption after the call and after each answer.
+- [ ] 3.1 Add the clarify prompt and its output schema in `src/domain/scout.ts`. Start from the corrected prompt of the prototype. Test valid, empty, too many and malformed outputs.
+- [ ] 3.2 Add `aegean clarify` after `prepare` and the authorisation, through the existing admission control and role adapter, with a reader for `structured_output`.
+  Test that a refused admission makes no process start.
+- [ ] 3.3 Show the questions in the specification editor (its task group 6), or in the terminal over SSH. Write `clarifications.md` atomically.
+  Test interruption after the call and after each answer, and that the request digest does not change.
 - [ ] 3.4 Bind the question and answer digests to the draft and show them at approval. Test a changed answer file.
 - [ ] 3.5 Let the operator skip the clarification. Test that a skip makes no model call.
 - [ ] 3.6 Change the minimum model calls in the guide limits from 4 to 5. Test the limits questions.

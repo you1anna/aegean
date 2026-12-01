@@ -21,10 +21,11 @@ human reads, not the detail that the machine roles need.
    most of the page from the draft, so the page cannot disagree with the contract.
 2. **Plain technical English.** The Scout prompt gets a short set of writing rules. The Scout must not repeat the
    requirements in `proposal.md`, `design.md` or `tasks.md`.
-3. **A guided request.** The guide asks short questions for the goal, the limits and the tests of success. It writes
-   the request file from the answers. The operator can still use an editor or a request file.
+3. **A guided request.** The page of the [specification editor](../specification-editor/proposal.md) asks for an idea in one field.
+   Limits and tests of success are optional. The operator can still use an editor or a request file.
 4. **Questions before the draft.** If the scope is not clear, the Scout asks up to five questions before it drafts.
-   Each question has options and one recommendation. The guide asks them one at a time. This uses one more model call.
+   Each question has options and one recommendation. A terminal command makes the call; the page shows the questions and saves the answers.
+   This uses one more model call.
 5. **Answers at the review.** The guide shows each open question with the Scout recommendation. The operator accepts
    it or gives another answer. If an answer changes the scope, the guide offers one redraft with the answers.
 

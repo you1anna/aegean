@@ -31,14 +31,16 @@ Basis: the source functions and the pinned OpenSpec CLI, on copies of the drafts
    The operator edits the exact text. The page saves by itself and shows what each stage reads from the document.
 3. **One step to the approval.** "Finish" returns to the guide. The guide records the edits and starts the typed approval.
    The pager, the file paths and the operator's own editor stay available.
-4. **The request in the same editor.** "Write the request now" opens the same page for the request document.
+4. **The request in the same editor.** "Write the request now" opens the same page with one field for an idea.
+5. **The question screen.** The page shows the questions of the guided specification before the draft and saves the answers.
+   A terminal command makes the call. The page never starts a model call.
 
 ## Capabilities
 
 ### New Capabilities
 
 - `specification-checks`: the faults in a drafted specification that a later stage refuses, shown at the review and refused at the approval.
-- `specification-editor`: a local browser editor for the documents that the operator writes or corrects for a run.
+- `specification-editor`: a local browser editor for the documents that the operator writes or corrects for a run, and for the answers to its questions.
 
 ### Modified Capabilities
 
@@ -53,14 +55,12 @@ None. `openspec/specs/` contains no capability.
 
 ## Effect on guided specification
 
-This change is separate because it needs no policy change and can ship first. The guided specification keeps the questions before the draft.
-If the operator approves this change, these parts of the guided specification change:
+This change is separate because its groups 1 to 5 need no policy change and can ship first. The guided specification keeps the question call, its limits and the answer file.
+The text of its task groups 2 and 3 already includes the operator's answers of 1 December. If the operator approves this change, these other parts change:
 
 | Part | Change |
 | --- | --- |
 | Task 1.5, summary page first | The editor shows the review notes as the first document. |
-| Task group 2, guided request | The page asks for an idea in one field. Limits and tests of success are optional. |
-| Task group 3, questions before the draft | The page shows the questions, with the recommended answers selected. Claude asks first; Codex needs a later policy change. The limits stay: one call, at most 5 questions. |
 | Task group 4, answers at the review | The editor page hosts the answers. The redraft stays a command. |
 | Task 1.4, writing rules for the Scout | The rules also give the heading levels and the `## ADDED Requirements` line, so that the fault stops at its source. |
 | Measure "edits no specification file by hand" | Becomes "opens no specification file outside the editor". |
@@ -70,8 +70,9 @@ If the operator approves this change, these parts of the guided specification ch
 - Source: one domain module for the checks, a local server adapter, the `edit` command, the guide, the build script, and a small page under `web/`.
 - Dependencies: CodeMirror 6 for the text, with its Markdown grammar and compare view: 8 direct packages, 16 in total, all MIT, with exact pins.
   No framework, no bundler and no agent library.
-- Policy: `0.8.0` stays. The policy identity uses `toolchain.json` values only, and this change edits none of them.
-- Size: about 500 lines for the checks, 1,800 for the editor and the guide, and 150 for the request, with tests.
+- Policy: `0.8.0` stays for groups 1 to 5. The policy identity uses `toolchain.json` values only, and they edit none of them.
+  The question screen (group 6) needs the question call, which changes the policy to `0.9.0`.
+- Size: about 500 lines for the checks, 1,800 for the editor and the guide, 150 for the request and 200 for the question screen, with tests.
   This is an estimate, not a measurement. The present guide is 1,064 lines with tests.
 - Hosts: each host needs a new installation and `aegean qualify`. An installation ends an open pilot authorisation,
   because the authorisation binds the installed release. Install between runs.

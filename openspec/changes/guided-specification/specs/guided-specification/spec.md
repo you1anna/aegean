@@ -28,9 +28,9 @@ Parsing the review notes MUST give the same summary that the draft gave.
 
 ### Requirement: Questions before the draft
 
-Before the draft, the Scout MUST be able to return 0 to 5 questions. Each question MUST have 2 to 4 options and one recommended option.
-The guide MUST ask each question and record the answers before the draft call.
-The draft input and the approval MUST bind the answers.
+Before the draft, a terminal command MUST be able to get 0 to 5 questions from the Scout in one model call.
+Each question MUST have 2 to 4 options and one recommended option.
+The answers MUST be recorded before the draft call, without a change to the request. The draft input and the approval MUST bind the answers.
 The operator MUST be able to skip the questions; a skip MUST make no model call.
 
 #### Scenario: Clear request
@@ -38,8 +38,16 @@ The operator MUST be able to skip the questions; a skip MUST make no model call.
 - **THEN** the guide continues to the draft without a question
 
 #### Scenario: Interrupted answers
-- **WHEN** the guide stops after the clarify call and before the last answer
-- **THEN** a later `aegean guide` asks the remaining questions without a new model call
+- **WHEN** the session stops after the clarify call and before the last answer
+- **THEN** a later `aegean guide` shows the questions and the saved answers without a new model call
+
+#### Scenario: Request stays bound
+- **WHEN** the operator answers the questions of an authorised pilot run
+- **THEN** the request keeps its digest and the authorisation stays valid
+
+#### Scenario: Questions over SSH
+- **WHEN** the terminal is an SSH session
+- **THEN** the guide asks the same questions in the terminal
 
 #### Scenario: Changed answers after the draft
 - **WHEN** the answer file changes after the draft

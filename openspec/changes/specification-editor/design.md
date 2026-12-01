@@ -50,11 +50,12 @@ Each document is one CodeMirror text. The outline moves to a heading. Search, fa
 | Candidate | Packages | Real files unchanged after open and read back | One edit at 49 KB, median | Decision |
 | --- | --- | --- | --- | --- |
 | CodeMirror 6, Markdown grammar, compare view | 16, MIT | 25 of 25 | 0.2 ms | Selected |
-| Native field with a highlight layer | 0 | 25 of 25 | 6.0 ms | Own code for search, inline faults, hidden characters and compare |
-| Milkdown 7.23, rich text | 207 | 4 of 25 | Not measured | Rewrites tables, list marks and spaces |
+| Native field with a highlight layer | 0 | 25 of 25 | 6 ms | Own code for search, inline faults, hidden characters and compare |
+| Milkdown 7.23 kit, rich text | 144 | 4 of 25 | Not measured | Rewrites tables, list marks and spaces |
 | TipTap 3.35 with Markdown, no table extension | 44, MIT | 0 of 25 | Not measured | Lost a table and changed `<name>` to `&lt;name&gt;` |
 
-Headless Chrome 158 with a strict content policy, 25 files from five real drafts. One field for each requirement was rejected:
+Headless Chrome 158 with a strict content policy, 25 files from five real drafts. The [lab scripts](../../../spikes/specification-editor/lab/compare.mjs) reproduce it.
+The rich-text editors gave the same counts without the strict policy. One field for each requirement was rejected:
 it cannot correct a heading level or a missing section, which are the real faults.
 An earlier draft of this design recommended the native field. The measurements changed that.
 
@@ -137,8 +138,16 @@ The browser loads the library as 16 modules (1.3 MB, uncompressed) from the loca
 
 ### 9. The question step
 
-The guided specification owns the call, its limits and the answer file. The page shows its steps: idea, questions, documents.
+The guided specification owns the call, its limits and the answer file. The page never starts a model call:
+
+1. The page saves the idea. The terminal runs `aegean prepare`, which binds the request.
+2. The operator types the pilot authorisation in the terminal, if one is necessary.
+3. The terminal runs `aegean clarify`, with the admission, limits and records of the other model calls.
+4. `aegean edit` shows the questions and saves the answers to their own file. The request does not change: a changed request would make the authorisation invalid.
+5. The terminal runs `aegean resume`, which drafts. `aegean edit` then shows the documents.
+
 Both pinned CLIs accept a JSON schema (`--json-schema`, `--output-schema`), so no agent library is necessary. One parser checks each answer.
+Claude returned the value in `structured_output`, and the schema worked with `--tools ""` and `--restricted`.
 
 Measured on 1 December 2026 with the operator's approval: eight calls, made-up requests, no tools, no project data.
 
@@ -150,7 +159,8 @@ Measured on 1 December 2026 with the operator's approval: eight calls, made-up r
 | Corrected prompt, Codex | 3 | 5 | 11.2 to 13.9 | 8,818 to 8,964 | 406 to 551 |
 
 The first prompt told the model to decide each other matter itself, and an unclear request got no question. All six answers of the corrected prompt had the agreed form.
-Limits: the author of the prompt judged the questions. Each model asked five questions even for a request that was almost exact, so the recommended answers are selected and one action accepts them.
+Limits: the author of the prompt judged [the questions](../../../spikes/specification-editor/lab/live-2026-12-01.md). The calls had no project files, and they used a lower effort than the Scout.
+So the time and the tokens in the product are not measured, and they will be higher. Each model asked five questions even for a request that was almost exact, so the recommended answers are selected and one action accepts them.
 For the same request the two models recommended different answers, so the operator must read them.
 
 A pilot needs two typed confirmations in the terminal: the authorisation before the questions, and the approval at the end. The page waits for each one.
@@ -163,7 +173,7 @@ A pilot needs two typed confirmations in the terminal: the authorisation before 
 | Concurrency | Digest comparison for each save. Tests: two pages, an outside edit, `resume` and `approve` during a session. No lock during human time. |
 | Data integrity | Exact-text tests for each character class and line ending. A stop at each step of a save leaves old or new text and no extra file. |
 | Code quality | One parser for each rule. Layer tests cover the new modules. The server has no framework. CodeMirror is the only new dependency, with exact pins. |
-| Verification | Domain, HTTP and guide tests in CI. One script drives Chrome on the host through the DevTools protocol, with the WebSocket of Node and no new package. The prototype has 25 of 25 tests, and each of 10 removed controls makes a test fail. Gaps: no browser in CI, because the runner's version changes; Safari by hand. |
+| Verification | Domain, HTTP and guide tests in CI. One script drives Chrome on the host through the DevTools protocol, with the WebSocket of Node and no new package. The prototype passes 26 of 26 tests, and each of 10 removed controls made a test fail in a manual run. Gaps: no browser in CI, because the runner's version changes; Safari by hand. |
 | Observability | The private log records times and counts. The pilot note records review minutes, faults found and conflicts. |
 | Recovery | Saved text is on disk. `aegean edit` continues; the first draft can be restored; `aegean rollback` gives the present guide. |
 

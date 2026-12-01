@@ -2,13 +2,13 @@
 
 ## Purpose
 
-Let the operator correct the documents that Aegean consumes in a local browser page, with exact text, immediate checks and no new authority.
+Let the operator correct the documents that Aegean consumes, and answer the questions before a draft, in a local browser page with exact text, immediate checks and no new authority.
 
 ## ADDED Requirements
 
 ### Requirement: Open the editor
 
-`aegean edit --run ID` MUST open the documents of a drafted run of this host in the operator's browser and wait for the result.
+`aegean edit --run ID` MUST open a drafted run of this host, or a requested run that has questions, in the operator's browser and wait for the result.
 It MUST refuse a run in another state, a run of another host, an expired authorisation and a terminal that is not interactive.
 
 #### Scenario: Drafted run
@@ -16,7 +16,7 @@ It MUST refuse a run in another state, a run of another host, an expired authori
 - **THEN** the browser shows the documents of that run and the terminal shows that it waits
 
 #### Scenario: Refused run
-- **WHEN** the run is approved, ended, expired or owned by another host
+- **WHEN** the run is approved, ended, expired, owned by another host, or requested without questions
 - **THEN** the command names the reason and starts no server
 
 #### Scenario: Pipe or script
@@ -29,7 +29,7 @@ It MUST refuse a run in another state, a run of another host, an expired authori
 
 ### Requirement: Documents and their readers
 
-The editor MUST offer the review notes, the proposal, the contract, the allowed paths, the design and the tasks, and no other file.
+For a drafted run the editor MUST offer the review notes, the proposal, the contract, the allowed paths, the design and the tasks, and no other file.
 For each document it MUST show which stages read it and what they read from its present text.
 
 #### Scenario: Contract
@@ -97,7 +97,7 @@ The page MUST keep both versions and let the operator compare them and select on
 
 ### Requirement: Closed for edits
 
-The system MUST refuse a save when another command executes the run, or when the run is no longer in `spec-drafted`.
+The system MUST refuse a save when another command executes the run, or when the run left the state in which the page opened it.
 It MUST NOT hold a lock while the operator edits.
 
 #### Scenario: Approved in another terminal
@@ -123,7 +123,7 @@ The page MUST show the changes from the first draft and from the last recorded r
 
 ### Requirement: Finish and stop
 
-Finish MUST return the changed documents to the command only if each change is saved and no fault exists. Stop MUST return without that condition.
+Finish MUST return the changed documents, or the answers, to the command only if each change is saved and no fault exists. Stop MUST return without that condition.
 The page MUST NOT record, approve, cancel or call a model.
 
 #### Scenario: Finish with a fault
@@ -171,6 +171,28 @@ Over SSH, or when the browser does not open, it MUST keep the present ways to re
 #### Scenario: SSH session
 - **WHEN** the terminal is an SSH session
 - **THEN** the guide starts no server and shows the file paths
+
+### Requirement: Question screen
+
+For a requested run with questions, the page MUST show each question with its reason and its options, and select the recommended option.
+It MUST save one answer for each question in the answer file of the run: an option, the operator's own text, or a decision for the Scout.
+It MUST NOT change the request, and it MUST NOT start the question call.
+
+#### Scenario: Recommended answers
+- **WHEN** the operator selects Finish without a change
+- **THEN** each recommended option is saved as the answer
+
+#### Scenario: Own text
+- **WHEN** the operator writes an answer with line breaks or Markdown
+- **THEN** it is saved as one line of data, and it adds no heading and no other question
+
+#### Scenario: Stop before the last answer
+- **WHEN** the operator stops and later opens the run again before the draft
+- **THEN** the page shows the questions and the saved answers, and no model call occurs
+
+#### Scenario: Draft exists
+- **WHEN** the specification is drafted in another terminal and the operator then changes an answer
+- **THEN** the change is refused
 
 ### Requirement: Request document
 
