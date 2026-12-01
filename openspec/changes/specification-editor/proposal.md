@@ -1,7 +1,8 @@
 # Proposal: specification editor
 
 Status: **proposed, not approved.** This proposal does not authorise implementation, installation or model calls.
-On 1 December 2026 the operator selected a local browser page for this step. That selection does not approve this text.
+On 1 December 2026 the operator selected a local browser page for this step and answered the [decisions](design.md#decisions-of-the-operator).
+Those answers do not approve this text. A [throwaway prototype](../../../spikes/specification-editor/README.md) tests it.
 
 ## Why
 
@@ -24,6 +25,7 @@ Basis: the source functions and the pinned OpenSpec CLI, on copies of the drafts
 ## What Changes
 
 1. **Checks at the review.** One set of checks finds each fault that a later stage refuses for certain.
+   This includes a conflict with the present specifications of the project, which today stops the archive after the merge.
    `aegean status` shows the faults and `aegean approve` refuses them. The checks apply to an edit from any editor.
 2. **A browser editor.** `aegean edit --run ID` opens a local page with the six specification documents.
    The operator edits the exact text. The page saves by itself and shows what each stage reads from the document.
@@ -51,13 +53,14 @@ None. `openspec/specs/` contains no capability.
 
 ## Effect on guided specification
 
-This change is separate because it needs no policy change and can ship first. If the operator approves it,
-these parts of the guided specification change:
+This change is separate because it needs no policy change and can ship first. The guided specification keeps the questions before the draft.
+If the operator approves this change, these parts of the guided specification change:
 
 | Part | Change |
 | --- | --- |
 | Task 1.5, summary page first | The editor shows the review notes as the first document. |
-| Task group 2, guided request | The request document in the editor replaces the terminal questions. |
+| Task group 2, guided request | The page asks for an idea in one field. Limits and tests of success are optional. |
+| Task group 3, questions before the draft | The page shows the questions, with the recommended answers selected. Claude asks first; Codex needs a later policy change. The limits stay: one call, at most 5 questions. |
 | Task group 4, answers at the review | The editor page hosts the answers. The redraft stays a command. |
 | Task 1.4, writing rules for the Scout | The rules also give the heading levels and the `## ADDED Requirements` line, so that the fault stops at its source. |
 | Measure "edits no specification file by hand" | Becomes "opens no specification file outside the editor". |
@@ -65,13 +68,16 @@ these parts of the guided specification change:
 ## Impact
 
 - Source: one domain module for the checks, a local server adapter, the `edit` command, the guide, the build script, and a small page under `web/`.
-- Dependencies: none added.
+- Dependencies: CodeMirror 6 for the text, with its Markdown grammar and compare view: 8 direct packages, 16 in total, all MIT, with exact pins.
+  No framework, no bundler and no agent library.
 - Policy: `0.8.0` stays. The policy identity uses `toolchain.json` values only, and this change edits none of them.
 - Size: about 500 lines for the checks, 1,800 for the editor and the guide, and 150 for the request, with tests.
   This is an estimate, not a measurement. The present guide is 1,064 lines with tests.
 - Hosts: each host needs a new installation and `aegean qualify`. An installation ends an open pilot authorisation,
   because the authorisation binds the installed release. Install between runs.
 - Documentation: README, WORKFLOW, OPERATIONS, ARCHITECTURE, TESTING, SECURITY, STATUS and the agent skill.
+
+A later proposal gives a run a readable OpenSpec change name and capability, and gives the Scout the present specifications.
 
 [Design](design.md) gives the decisions. The requirements are in [checks](specs/specification-checks/spec.md) and
 [editor](specs/specification-editor/spec.md). [Tasks](tasks.md) gives the steps.

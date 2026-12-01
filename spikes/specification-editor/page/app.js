@@ -164,10 +164,10 @@ function drawDocuments() {
     el('aside', { class: 'panel', id: 'panel', 'aria-label': 'Readers and checks' })));
   select(state.current);
 }
-const SECTIONS = [['Goal', 'What must be true when the work is done?'], ['Limits', 'What must not change? Which rules apply?'], ['Tests of success', 'How can a test show that it works?']];
+const SECTIONS = [['Goal', 'Your idea, in a sentence or two', 'What must be true when the work is done?'], ['Limits', 'Limits (optional)', 'What must not change? Which rules apply?'], ['Tests of success', 'Tests of success (optional)', 'How can a test show that it works?']];
 function drawDescribe() {
-  state.request ??= { Goal: 'The list must refuse an item that it already holds.', Limits: 'Keep the present input format. Add no dependency.', 'Tests of success': 'Two equal items in one input give an error and exit code 2.' };
-  const fields = SECTIONS.map(([name, hint]) => { const id = `field-${name.replaceAll(' ', '-')}`, area = el('textarea', { id, rows: '3' }); area.value = state.request[name]; area.addEventListener('input', () => { state.request[name] = area.value; }); return el('label', { class: 'field', for: id }, el('b', {}, name), el('span', {}, hint), area); });
+  state.request ??= { Goal: 'The list must refuse an item that it already holds.', Limits: '', 'Tests of success': '' };
+  const fields = SECTIONS.map(([name, label, hint]) => { const id = `field-${name.replaceAll(' ', '-')}`, area = el('textarea', { id, rows: '3' }); area.value = state.request[name]; area.addEventListener('input', () => { state.request[name] = area.value; }); return el('label', { class: 'field', for: id }, el('b', {}, label), el('span', {}, hint), area); });
   const names = { scripted: 'Sample questions', claude: 'Claude', codex: 'Codex' };
   const choice = el('fieldset', { class: 'choice', 'aria-label': 'Who asks the questions' }, state.providers.map(p => { const radio = el('input', { type: 'radio', name: 'provider', value: p, onchange: () => { state.provider = p; } }); radio.checked = p === state.provider; return el('label', {}, radio, names[p]); }));
   const button = el('button', { class: 'primary', type: 'button', id: 'ask', onclick: async () => {
@@ -175,9 +175,9 @@ function drawDescribe() {
     try { state.questions = (await api('POST', '/api/ask', { provider: state.provider, request: requestText() })).questions; state.answers = state.questions.map(q => ({ choice: q.recommended, other: '' })); show('questions'); }
     catch (error) { report(error.message, true); button.disabled = false; button.textContent = 'Ask follow-up questions'; }
   } }, 'Ask follow-up questions');
-  $('main').replaceChildren(el('div', { class: 'page' }, el('div', { class: 'sheet' }, el('h1', {}, 'What do you want to build?'), el('p', {}, 'Write it in your own words. The next step asks only for the decisions that change the result.'), fields, el('div', { class: 'row' }, choice, button, el('button', { class: 'plain', type: 'button', onclick: () => show('documents') }, 'Skip the questions')))));
+  $('main').replaceChildren(el('div', { class: 'page' }, el('div', { class: 'sheet' }, el('h1', {}, 'What do you want to build?'), el('p', {}, 'One sentence is enough. The next step asks at most five questions about the decisions that change the result.'), fields, el('div', { class: 'row' }, choice, button, el('button', { class: 'plain', type: 'button', onclick: () => show('documents') }, 'Skip the questions')))));
 }
-const requestText = (answers = []) => SECTIONS.map(([name]) => `# ${name}\n${(state.request?.[name] ?? '').trim()}\n`).join('\n') + (answers.length ? `\n# Clarifications\n${answers.map(a => `- ${a.question} ${a.answer}`).join('\n')}\n` : '');
+const requestText = (answers = []) => SECTIONS.filter(([name]) => state.request?.[name]?.trim()).map(([name]) => `# ${name}\n${state.request[name].trim()}\n`).join('\n') + (answers.length ? `\n# Clarifications\n${answers.map(a => `- ${a.question} ${a.answer}`).join('\n')}\n` : '');
 function drawQuestions() {
   const cards = state.questions.map((q, n) => {
     const name = `q${n}`, pick = (value, label, tag) => { const radio = el('input', { type: 'radio', name, id: `${name}-${value}`, onchange: () => { state.answers[n].choice = value; } }); radio.checked = state.answers[n].choice === value; return el('label', { class: 'option' }, radio, label && el('span', {}, label, tag && el('em', {}, tag))); };
@@ -186,7 +186,7 @@ function drawQuestions() {
     const free = pick('other', ''); free.append(other);
     return el('fieldset', { class: 'card' }, el('legend', {}, q.question), el('p', { class: 'why' }, q.why), order.map(i => pick(i, q.options[i], i === q.recommended && 'recommended')), free, pick('scout', 'Let the Scout decide'));
   });
-  $('main').replaceChildren(el('div', { class: 'page' }, el('div', { class: 'sheet' }, el('h1', {}, state.questions.length ? `${state.questions.length} ${state.questions.length === 1 ? 'question' : 'questions'} before the draft` : 'No questions'), el('p', {}, state.questions.length ? 'Each answer changes the specification. The recommended answer is selected.' : 'Describe the work first, or continue to the documents.'), cards,
+  $('main').replaceChildren(el('div', { class: 'page' }, el('div', { class: 'sheet' }, el('h1', {}, state.questions.length ? `${state.questions.length} ${state.questions.length === 1 ? 'question' : 'questions'} before the draft` : 'No questions'), el('p', {}, state.questions.length ? 'The recommended answers are selected. Change the ones that you disagree with, or save them all as they are.' : 'Describe the work first, or continue to the documents.'), cards,
     el('div', { class: 'row' }, el('button', { class: 'primary', type: 'button', id: 'answered', onclick: async () => {
       const answers = state.questions.map((q, n) => { const a = state.answers[n]; return { question: q.question, answer: a.choice === 'scout' ? 'The Scout decides.' : a.choice === 'other' ? a.other.trim() || 'The Scout decides.' : q.options[a.choice] }; });
       try { await api('POST', '/api/request', { text: requestText(answers) }); report('Request saved. The prototype now shows sample documents.'); show('documents'); } catch (error) { report(error.message, true); }

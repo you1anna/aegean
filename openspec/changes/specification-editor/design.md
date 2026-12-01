@@ -27,42 +27,39 @@ See [Why](proposal.md#why) for the evidence. These facts shape the design:
 | Test Auditor call | Complete prompt of 60,000 bytes or less | `testAuditorPrompt` |
 | First Builder call | Prompt, required source files and margin of 60,000 bytes or less | `builderPrefix`, `sourceContext` |
 | Verifier | Valid `allowed-paths.txt` | `parseAllowedPaths` |
-| Archive | `openspec validate RUN --json` reports no error | The pinned CLI, telemetry off |
+| Archive | `openspec archive RUN --yes --json` accepts a private copy | The pinned CLI, telemetry off |
 | Each stage | Six regular UTF-8 files of 200,000 bytes or less | `readBoundedEvidenceFile` |
 
 A pure domain function takes the documents, the sizes and the CLI report. `resume`, `status`, `approve` and the editor use it.
 The gate is the approval. It does not run again later, so it cannot stop a run that is already approved.
-The gate does not use `--strict`: strict mode refuses all five real drafts, three of them for warnings only.
-The archive refused each contract for which `validate` reported an error: two real drafts and three synthetic cases. It accepted the others.
-The heading rule stays separate. With one heading at level 3 and one at level 2, `validate` gives only a warning.
+`openspec validate` is not sufficient. In a synthetic second run that adds a requirement with a present name, `validate` gives only a warning and the archive refuses.
+Strict mode is too strong: it refuses all five real drafts, three of them for warnings only. So the check does the archive itself, on a private copy.
+The archive refused two real drafts and four synthetic cases, and it accepted three real drafts.
+The heading rule stays separate. With one heading at level 3 and one at level 2, the archive accepts the change.
 The test stage and the archive then omit the second requirement without a message.
-The CLI runs on a private copy of the change and of the `openspec/` folder at the base commit, so it uses the configuration and the specifications of the project.
+The private copy holds the change and the `openspec/` folder of the base commit, so the CLI uses the configuration and the specifications of the project.
 The base commit is reviewed and frozen, so candidate files cannot select that configuration. The worktree does not change.
 The CLI took 70 ms on the largest draft (three runs). The required source files took about 250 ms (two drafts); a session reads them once.
 
 The Scout gate does not change. It keeps a draft with a heading fault, because the operator can correct it without another model call.
 
-### 2. A plain text field for each complete document
+### 2. CodeMirror 6 for each complete document
 
-Each document is one native text field with a highlight layer. The outline moves to a heading. Undo, selection, spelling and assistive technology stay native.
+Each document is one CodeMirror text. The outline moves to a heading. Search, faults on the line, undo, line numbers and the compare view come from the library.
 
-| Alternative | Why not |
-| --- | --- |
-| Rich text | It rewrites Markdown, and the contract is exact. |
-| One field for each requirement | It cannot correct a heading level or a missing section, which are the real faults. |
-| CodeMirror 6 with Markdown | 24 packages (npm, 1 December 2026, all MIT). It adds search and line numbers. PR #8 declined a library to keep exact pins. |
+| Candidate | Packages | Real files unchanged after open and read back | One edit at 49 KB, median | Decision |
+| --- | --- | --- | --- | --- |
+| CodeMirror 6, Markdown grammar, compare view | 16, MIT | 25 of 25 | 0.2 ms | Selected |
+| Native field with a highlight layer | 0 | 25 of 25 | 6.0 ms | Own code for search, inline faults, hidden characters and compare |
+| Milkdown 7.23, rich text | 207 | 4 of 25 | Not measured | Rewrites tables, list marks and spaces |
+| TipTap 3.35 with Markdown, no table extension | 44, MIT | 0 of 25 | Not measured | Lost a table and changed `<name>` to `&lt;name&gt;` |
 
-Measured with synthetic text, 200 edits for each size, in headless Chrome 158 on the primary host:
+Headless Chrome 158 with a strict content policy, 25 files from five real drafts. One field for each requirement was rejected:
+it cannot correct a heading level or a missing section, which are the real faults.
+An earlier draft of this design recommended the native field. The measurements changed that.
 
-| Document | Median for one key | Maximum |
-| --- | --- | --- |
-| 13 KB | 1.2 ms | 4.9 ms |
-| 49 KB (largest real draft, all files) | 4.2 ms | 7.5 ms |
-| 200 KB (limit) | 18.1 ms | 29 ms |
-
-The layer and the field wrapped equally at 98 widths. The field changed only carriage returns, so line endings have their own rule. Safari is not measured.
-Both show characters in stored order, so a direction override cannot reorder the text. A warning lists each invisible character.
-The field sits behind a small interface, so a library can replace it later.
+The text changes only at carriage returns, so line endings have their own rule. The library does not mark each direction and joining character by default; the page extends its list.
+The library sits behind a small interface.
 
 ### 3. Show what each stage reads
 
@@ -96,7 +93,7 @@ The command needs no verifier VM, no subscription login and no model. It reserve
 | Another account on the Mac | Loopback is shared, so each read needs the session key |
 | A start code in the process list or the history | Single use, 60 seconds, in the address fragment, which the page then removes. A used code is refused visibly |
 | A lost or reloaded tab | The key stays in the session storage of that tab and origin; a new start replaces it |
-| Text from a model | DOM text nodes only; a policy of `default-src 'none'` with own script, style and connection; no frame |
+| Text from a model | DOM text nodes only; a policy of `default-src 'none'` with own script, style and connection, a nonce for the library styles, and Trusted Types; no frame |
 | A request for another file | Fixed document IDs; no path in a request; regular files with one link; no symbolic link |
 | Load | One session, 8 connections, 10 seconds for a request, 500,000 bytes for a body |
 
@@ -129,13 +126,34 @@ Tasks              |                                    | ! Line 41: use level 3
 ```
 
 Navy, pale blue and peach from the documentation, system fonts, one accent, a light and a dark theme, few controls.
-A clickable mock-up with synthetic text comes first; the operator accepts the look before the page code.
+The prototype shows this page. The operator accepts the look before the page code.
 
 ### 8. Packaging
 
 The page is TypeScript, HTML and CSS under `web/`, with its own compiler settings for browser types. The build writes it to `dist/web`,
 so the release hash covers it and the installer does not change. The build script compiles `web/` and copies the HTML and the CSS.
 A guard test keeps `src/` independent of `web/`.
+The browser loads the library as 16 modules (1.3 MB, uncompressed) from the local server through an import map. The server reads them once from the release, so a bundler is not necessary.
+
+### 9. The question step
+
+The guided specification owns the call, its limits and the answer file. The page shows its steps: idea, questions, documents.
+Both pinned CLIs accept a JSON schema (`--json-schema`, `--output-schema`), so no agent library is necessary. One parser checks each answer.
+
+Measured on 1 December 2026 with the operator's approval: eight calls, made-up requests, no tools, no project data.
+
+| Prompt and provider | Calls | Questions in each answer | Seconds | Input tokens | Output tokens |
+| --- | --- | --- | --- | --- | --- |
+| First prompt, Claude Sonnet 5.5, medium | 1 | 0 | 1.4 | 2,887 | 53 |
+| First prompt, Codex gpt-6.1-sol, low | 1 | 0 | Not recorded | 8,765 | 37 |
+| Corrected prompt, Claude | 3 | 5 | 5.1 to 6.7 | 2,968 to 3,199 | 587 to 811 |
+| Corrected prompt, Codex | 3 | 5 | 11.2 to 13.9 | 8,818 to 8,964 | 406 to 551 |
+
+The first prompt told the model to decide each other matter itself, and an unclear request got no question. All six answers of the corrected prompt had the agreed form.
+Limits: the author of the prompt judged the questions. Each model asked five questions even for a request that was almost exact, so the recommended answers are selected and one action accepts them.
+For the same request the two models recommended different answers, so the operator must read them.
+
+A pilot needs two typed confirmations in the terminal: the authorisation before the questions, and the approval at the end. The page waits for each one.
 
 ## Plan checks
 
@@ -144,8 +162,8 @@ A guard test keeps `src/` independent of `web/`.
 | Capacity | One operator, one run, six documents. Limits: 200,000 bytes for a document, one save in flight. Measured typing cost above. |
 | Concurrency | Digest comparison for each save. Tests: two pages, an outside edit, `resume` and `approve` during a session. No lock during human time. |
 | Data integrity | Exact-text tests for each character class and line ending. A stop at each step of a save leaves old or new text and no extra file. |
-| Code quality | One parser for each rule. Layer tests cover the new modules. The server has no framework and no new dependency. |
-| Verification | Domain, HTTP and guide tests in CI. One script drives Chrome on the host through the DevTools protocol, with the WebSocket of Node and no new package. Gaps: no browser in CI, because the runner's version changes; Safari by hand. |
+| Code quality | One parser for each rule. Layer tests cover the new modules. The server has no framework. CodeMirror is the only new dependency, with exact pins. |
+| Verification | Domain, HTTP and guide tests in CI. One script drives Chrome on the host through the DevTools protocol, with the WebSocket of Node and no new package. The prototype has 25 of 25 tests, and each of 10 removed controls makes a test fail. Gaps: no browser in CI, because the runner's version changes; Safari by hand. |
 | Observability | The private log records times and counts. The pilot note records review minutes, faults found and conflicts. |
 | Recovery | Saved text is on disk. `aegean edit` continues; the first draft can be restored; `aegean rollback` gives the present guide. |
 
@@ -163,6 +181,7 @@ One run is not enough evidence to accept the change.
 ## Risks / Trade-offs
 
 - **A small front end to maintain** → no framework, one page, rules on the server side.
+- **A library can change the text of the page** → exact pins and the release hash; the typed approval prints the complete change without the page.
 - **The checks refuse a draft that works today** → each rule is an existing refusal, moved earlier. These rules are new: a requirement that the test stage would omit, invalid UTF-8 (a stage would replace it), a missing review notes file and the 200,000-byte limit.
 - **The main branch changes before the merge** → the archive can then differ from the check. The archive keeps its own refusal.
 - **A repair needs more bytes than the check reserved** → the page shows the bytes that remain for the Builder.
@@ -174,10 +193,15 @@ One run is not enough evidence to accept the change.
 Install between runs, then run `aegean qualify`. An installation ends each open pilot authorisation, and such a run can then only be cancelled.
 There is no data migration. For a rollback, use `aegean rollback`; saved edits are ordinary files.
 
-## Decisions for the operator
+## Decisions of the operator
 
-Each has a recommendation. Approval of this change accepts the recommendation unless the operator gives another answer.
+Answered on 1 December 2026. The answers do not approve implementation.
 
-1. **Text field.** A native field, or CodeMirror with 24 packages. *Recommended: the native field.*
-2. **Order.** The checks first, as their own pull request, because they also protect edits from another editor. *Recommended: yes.*
-3. **Request document.** Include it, because the guide opens the same terminal editor there. *Recommended: yes, last.*
+1. **Library.** CodeMirror 6.
+2. **Place of the questions.** In the browser page.
+3. **Who asks.** Claude first. Codex later, because the policy fixes the role to Claude and a Codex questioner needs containment evidence.
+4. **Limits.** The limits of 26 November stay: one call with at most 5 questions before the draft, and one redraft.
+5. **OpenSpec.** The archive check now. Readable names and the present specifications for the Scout in a later proposal, with the question step.
+6. **Start.** An idea in a sentence or two.
+
+Recommended and not yet answered: the checks first, as their own pull request; the request document last.

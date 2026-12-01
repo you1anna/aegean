@@ -157,6 +157,10 @@ test('the checks find each late fault and accept a complete draft', async () => 
     assert.ok((await faults({ contract: texts.contract.replaceAll('### Requirement', '## Requirement') })).includes('test stage'));
     // A mixed level gives no OpenSpec error. The test stage would omit the requirement without a message.
     assert.deepEqual(await faults({ contract: texts.contract.replace('### Requirement: Reject', '## Requirement: Reject') }), ['test stage']);
+    // A second run that adds a requirement with a present name: OpenSpec validate accepts it, and the archive would refuse it after the merge.
+    const present = { contract: '# contract\n\n## Purpose\nA synthetic purpose that is long enough for the validator.\n\n## Requirements\n\n### Requirement: Read actions\nThe command MUST read actions.\n\n#### Scenario: Empty input\n- **WHEN** it runs\n- **THEN** it reads\n' };
+    const second = await check(texts, 12_000, present); assert.deepEqual(second.faults.map(f => f.stage), ['archive']); assert.match(second.faults[0].message, /Read actions.*already exists/s);
+    assert.deepEqual((await check({ ...texts, contract: texts.contract.replace('## ADDED Requirements\n\n### Requirement: Read actions', '## MODIFIED Requirements\n\n### Requirement: Read actions').replace('### Requirement: Reject', '## ADDED Requirements\n\n### Requirement: Reject') }, 12_000, present)).faults, []);
     const bad = await check({ ...texts, 'allowed-paths': 'src/\n../x\n' }); assert.deepEqual(bad.faults.map(f => [f.stage, f.line]), [['verifier', 2]]);
     assert.ok((await faults({ design: 'x'.repeat(60_000) })).includes('first Builder call')); assert.ok((await faults({ contract: texts.contract + 'x'.repeat(60_000) })).includes('test Auditor call'));
     const hidden = await check({ ...texts, design: 'a\nb​c‮d\n' }); assert.deepEqual(hidden.warnings.filter(w => w.document === 'design').map(w => [w.message, w.line]), [['Hidden character U+200B', 2], ['Hidden character U+202E', 2]]);
@@ -171,8 +175,9 @@ test('questions are refused unless they have the agreed form, and live calls are
   const seen = []; const invoke = async (file, args, options) => { seen.push({ file, args, env: options.env, input: options.input }); return { stdout: JSON.stringify({ structured_output: { questions: [good] } }) }; };
   assert.equal((await ask({ provider: 'claude', request: 'Goal', live: true, invoke })).questions.length, 1);
   const [call] = seen; assert.equal(call.args[call.args.indexOf('--tools') + 1], ''); for (const flag of ['--restricted', '--safe-mode', '--no-session-persistence', '--json-schema']) assert.ok(call.args.includes(flag), flag); assert.ok(call.input.includes('REQUEST:\nGoal')); assert.ok(!Object.keys(call.env).some(k => /API_KEY|TOKEN/.test(k)));
-  const codex = async (file, args) => { seen.push({ file, args }); await writeFile(args[args.indexOf('-o') + 1], JSON.stringify({ questions: [good] })); return { stdout: '{"type":"item.completed","item":{"type":"agent_message"}}\n' }; };
+  const codex = async (file, args) => { seen.push({ file, args }); await writeFile(args[args.indexOf('-o') + 1], JSON.stringify({ questions: [good] })); return { stdout: '{"type":"item.completed","item":{"type":"error","message":"notice"}}\n{"type":"item.completed","item":{"type":"agent_message"}}\n' }; };
   assert.equal((await ask({ provider: 'codex', request: 'Goal', live: true, invoke: codex })).questions.length, 1);
   for (const setting of ['features.shell_tool=false', 'web_search="disabled"', 'agents.enabled=false', 'approval_policy="never"']) assert.ok(seen[1].args.includes(setting), setting); assert.ok(!seen[1].args.some(a => /mcp_servers/.test(a)));
-  await assert.rejects(ask({ provider: 'codex', request: 'Goal', live: true, invoke: async (file, args) => { await codex(file, args); return { stdout: '{"type":"item.completed","item":{"type":"command_execution"}}\n' }; } }), /used a tool/);
+  for (const event of ['{"type":"item.completed","item":{"type":"command_execution"}}', '{"type":"item.started","item":{"type":"mcp_tool_call"}}', '{"type":"item.completed","item":{"type":"new_kind"}}', '{"type":"item.completed"}'])
+    await assert.rejects(ask({ provider: 'codex', request: 'Goal', live: true, invoke: async (file, args) => { await codex(file, args); return { stdout: `${event}\n` }; } }), /used a tool/, event);
 });

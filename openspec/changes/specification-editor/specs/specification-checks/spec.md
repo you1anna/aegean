@@ -15,9 +15,13 @@ A fault MUST name the document, the stage and the correction. A fault in one lin
 - **WHEN** the contract has a `Requirement:` heading that is not at level 3
 - **THEN** each such heading is a fault of the test stage, also if other headings are at level 3 and the CLI reports no error
 
-#### Scenario: No delta section
-- **WHEN** the pinned OpenSpec CLI reports an error for the change
-- **THEN** the error is a fault of the archive stage, with the message from the CLI
+#### Scenario: Archive refuses
+- **WHEN** the pinned OpenSpec CLI refuses to archive a private copy of the change with the specifications of the base commit
+- **THEN** the refusal is a fault of the archive stage, with the message from the CLI
+
+#### Scenario: Requirement that the project already has
+- **WHEN** the contract adds a requirement whose name is in the present specification of the same capability
+- **THEN** the fault names the requirement before the approval
 
 #### Scenario: Allowed paths
 - **WHEN** `allowed-paths.txt` has an invalid or repeated line

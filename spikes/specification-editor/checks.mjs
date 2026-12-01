@@ -17,20 +17,24 @@ const OPENSPEC = process.env.OPENSPEC ?? join(homedir(), '.local/share/aegean/cu
 const ROLE_LIMIT = 60_000, COMMAND = ['node', 'app.cjs'], CHECKS = [['node', '--check', 'app.cjs']];
 const lineOf = (text, index) => text.slice(0, index).split('\n').length;
 
-/** The pinned OpenSpec CLI on a private copy. An error is a fault of the archive stage. */
-export async function openspecReport(texts) {
+/** The pinned OpenSpec CLI archives a private copy. `specs` holds the present specifications of the project. A refusal is a fault of the archive stage. */
+export async function openspecReport(texts, specs = {}) {
   const root = await mkdtemp(join(tmpdir(), 'spec-check-'));
   try {
     const change = join(root, 'openspec/changes/run');
     await mkdir(join(root, 'openspec/specs'), { recursive: true }); await writeFile(join(root, 'openspec/config.yaml'), 'schema: spec-driven\n');
     for (const { id, file } of DOCUMENTS) { await mkdir(dirname(join(change, file)), { recursive: true }); await writeFile(join(change, file), texts[id] ?? ''); }
-    const { stdout } = await promisify(execFile)(process.execPath, [OPENSPEC, 'validate', 'run', '--json', '--no-interactive'], { cwd: root, timeout: 20_000, env: { PATH: process.env.PATH, HOME: process.env.HOME, OPENSPEC_TELEMETRY: '0', DO_NOT_TRACK: '1' } }).catch(error => { if (error.stdout) return error; throw error; });
-    const item = JSON.parse(stdout).items?.[0]; if (!item) throw new Error('no result');
-    return { errors: item.issues.filter(i => i.level === 'ERROR').map(i => i.message), warnings: item.issues.filter(i => i.level === 'WARNING').length };
+    for (const [name, text] of Object.entries(specs)) { await mkdir(join(root, 'openspec/specs', name), { recursive: true }); await writeFile(join(root, 'openspec/specs', name, 'spec.md'), text); }
+    const run = async (...args) => JSON.parse((await promisify(execFile)(process.execPath, [OPENSPEC, ...args, '--json'], { cwd: root, timeout: 20_000, env: { PATH: process.env.PATH, HOME: process.env.HOME, OPENSPEC_TELEMETRY: '0', DO_NOT_TRACK: '1' } }).catch(error => { if (error.stdout) return error; throw error; })).stdout);
+    // The archive refuses before it writes, so the validation after a refusal reads the same change and gives the detail.
+    const archived = await run('archive', 'run', '--yes'); if (archived.archive) return { errors: [] };
+    const issues = (await run('validate', 'run', '--no-interactive')).items?.[0]?.issues ?? [], detail = issues.filter(i => i.level === 'ERROR' || /Archive would refuse/.test(i.message)).map(i => i.message);
+    const refusal = (archived.status ?? []).map(s => s.message); if (!refusal.length) throw new Error('no result');
+    return { errors: detail.length ? detail : refusal };
   } finally { await rm(root, { recursive: true, force: true }); }
 }
 
-export async function check(texts, requiredSourceBytes = 12_000) {
+export async function check(texts, requiredSourceBytes = 12_000, specs = {}) {
   const faults = [], warnings = [], contract = texts.contract ?? '';
   const fault = (document, stage, message, line) => faults.push({ document, stage, message, ...(line ? { line } : {}) });
   const requirements = [];
@@ -42,7 +46,7 @@ export async function check(texts, requiredSourceBytes = 12_000) {
   let ids = {};
   try { ids = publicRequirements(contract); Object.keys(ids).forEach((id, n) => { if (requirements[n]) requirements[n].id = id; }); }
   catch (error) { if (!faults.length) fault('contract', 'test stage', error.message); }
-  try { for (const message of (await openspecReport(texts)).errors) fault('contract', 'archive', message); }
+  try { for (const message of (await openspecReport(texts, specs)).errors) fault('contract', 'archive', message); }
   catch { fault('contract', 'archive', 'The OpenSpec check could not run, so the approval would refuse.'); }
   const paths = texts['allowed-paths'] ?? ''; let allowed = [];
   try { allowed = parseAllowedPaths(paths); }

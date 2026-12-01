@@ -1,8 +1,8 @@
 # Specification editor prototype
 
 **Throwaway.** The product does not import this folder, and a release does not contain it. Remove it before the product code merges.
-It tests the [proposal](../../openspec/changes/specification-editor/proposal.md), which is not approved. It also shows a possible capture step
-with follow-up questions, which the proposal does not contain yet.
+It tests the [proposal](../../openspec/changes/specification-editor/proposal.md), which is not approved. It also shows the question step,
+which the [guided specification](../../openspec/changes/guided-specification/proposal.md) owns.
 
 ## Try it
 
@@ -48,9 +48,15 @@ The editor has no framework. The question step needs no agent library: the pinne
 Faults that these tests found, now corrected: a hidden browser function, an oversized request that held its connection for six seconds,
 and direction characters that the library does not mark by default.
 
+## Live calls
+
+Eight calls with made-up requests, with the operator's approval. [The design](../../openspec/changes/specification-editor/design.md#9-the-question-step) gives the figures.
+The first prompt got no question from either model. The corrected prompt got five valid questions in each of six calls.
+The first Codex answer was also refused, because the tool guard read a notice of the CLI as a tool call. The guard is corrected.
+
 ## Not established
 
-- No live model call. The quality of the questions, the time and the token use are unknown.
+- The quality of the questions for a real request. The author of the prompt judged them on made-up requests.
 - Safari, VoiceOver, SSH and a second account on the same computer were not tested.
 - The prototype uses a state file in place of the run record, and a constant in place of the required source bytes.
 - No operator used it. One synthetic document set does not show that it is easy to use.

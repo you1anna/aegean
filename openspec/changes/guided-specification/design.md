@@ -114,3 +114,11 @@ The operator answered these decisions on 26 November 2026. The answers do not ap
 2. **Clarification budget.** At most 5 questions and one call. More questions slow the operator more than an edit does. *Accepted.*
 3. **Redraft limit.** One redraft for each run. A second redraft suggests that the request needs a new run. *Accepted.*
 4. **Summary-only review.** *Accepted, with a condition:* the page gives the first sentence of each requirement (decision 6).
+
+On 1 December 2026 the operator added these answers. They do not approve implementation, and the text above does not yet include them.
+
+5. **Place of the questions.** In the browser page of the [specification editor](../specification-editor/design.md#9-the-question-step).
+6. **Who asks.** Claude first, Codex later.
+7. **Limits.** Decisions 2 and 3 stay.
+8. **Start.** An idea in a sentence or two. Limits and tests of success are optional.
+9. **OpenSpec names.** Readable change and capability names, and the present specifications in the Scout input, come in a later proposal.
