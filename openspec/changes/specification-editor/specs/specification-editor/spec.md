@@ -1,0 +1,203 @@
+# Specification editor
+
+## Purpose
+
+Let the operator correct the documents that Aegean consumes in a local browser page, with exact text, immediate checks and no new authority.
+
+## ADDED Requirements
+
+### Requirement: Open the editor
+
+`aegean edit --run ID` MUST open the documents of a drafted run of this host in the operator's browser and wait for the result.
+It MUST refuse a run in another state, a run of another host, an expired authorisation and a terminal that is not interactive.
+
+#### Scenario: Drafted run
+- **WHEN** the operator runs the command for a run in `spec-drafted`
+- **THEN** the browser shows the documents of that run and the terminal shows that it waits
+
+#### Scenario: Refused run
+- **WHEN** the run is approved, ended, expired or owned by another host
+- **THEN** the command names the reason and starts no server
+
+#### Scenario: Pipe or script
+- **WHEN** the input or the output is not a terminal
+- **THEN** the command fails and starts no server
+
+#### Scenario: Closed tab
+- **WHEN** the operator closes the tab and opens the page again from the terminal
+- **THEN** the new page continues from the saved text, and an older page can no longer save
+
+### Requirement: Documents and their readers
+
+The editor MUST offer the review notes, the proposal, the contract, the allowed paths, the design and the tasks, and no other file.
+For each document it MUST show which stages read it and what they read from its present text.
+
+#### Scenario: Contract
+- **WHEN** the operator adds a requirement and the text is saved
+- **THEN** the page shows the new requirement ID, its name and its scenarios, as the test stage gets them
+
+#### Scenario: Review notes
+- **WHEN** the operator opens the review notes
+- **THEN** the page shows the open questions and the needs that are not covered
+- **AND** it states that the test writer and the Builder prompt do not get this document
+
+### Requirement: Exact text
+
+A save MUST write exactly the text in the editor. A document that the operator did not change MUST keep each byte.
+
+#### Scenario: Special characters
+- **WHEN** a document has tabs, spaces at line ends, a byte order mark or decomposed characters
+- **THEN** an edit in another line keeps each of them
+
+#### Scenario: Line endings
+- **WHEN** a document uses CRLF in each line
+- **THEN** the saved document uses CRLF in each line
+
+#### Scenario: Text that the editor cannot keep
+- **WHEN** a document has mixed line endings or is not valid UTF-8
+- **THEN** it is read-only, and the page shows the reason
+
+### Requirement: Visible text
+
+The page MUST show document text as plain text, in the stored order of its characters. It MUST NOT render HTML, load an address from a document or follow a link in it.
+It MUST warn of each invisible character and each character that changes the text direction.
+
+#### Scenario: Text in angle brackets
+- **WHEN** a document contains `<item>` or an HTML comment
+- **THEN** the page shows those characters
+
+#### Scenario: Hidden character
+- **WHEN** a document contains a zero-width character or a direction override
+- **THEN** the page shows a warning with the line and the character code
+
+### Requirement: Automatic save
+
+The page MUST save a change not later than two seconds after the operator stops typing. It MUST always show if the text is saved.
+
+#### Scenario: Failed save
+- **WHEN** a save fails
+- **THEN** the page keeps the text, shows the reason and refuses Finish
+
+#### Scenario: Closed page
+- **WHEN** the operator closes the page with text that is not saved
+- **THEN** the browser asks for a confirmation
+
+### Requirement: No lost edit
+
+Each save MUST name the version that it started from. If the document on disk differs, the system MUST refuse the save and change nothing.
+The page MUST keep both versions and let the operator compare them and select one.
+
+#### Scenario: Edit in another program
+- **WHEN** another program changes the document and the operator then types in the page
+- **THEN** the save is refused and the page shows both versions
+
+#### Scenario: Interrupted save
+- **WHEN** the process stops during a save
+- **THEN** the document has the complete old text or the complete new text, and the specification folder has no other file
+
+### Requirement: Closed for edits
+
+The system MUST refuse a save when another command executes the run, or when the run is no longer in `spec-drafted`.
+It MUST NOT hold a lock while the operator edits.
+
+#### Scenario: Approved in another terminal
+- **WHEN** the specification is approved in another terminal, in either approval mode, and the operator then types in the page
+- **THEN** the save is refused and the approved text stays unchanged
+
+#### Scenario: Other command
+- **WHEN** the page is open and the operator runs `aegean resume` in another terminal
+- **THEN** the command gets the run lock without a wait for the page
+
+### Requirement: Checks, comparison and restore
+
+After each save the page MUST show the faults and warnings of the specification checks. A fault with a line MUST lead to that line.
+The page MUST show the changes from the first draft and from the last recorded revision, and restore a document to either as a normal edit.
+
+#### Scenario: Fault appears and goes
+- **WHEN** the operator changes a requirement heading to another level and then corrects it
+- **THEN** the page shows the fault after the first save and removes it after the second save
+
+#### Scenario: Restore
+- **WHEN** the operator restores a document to the first draft
+- **THEN** the page saves that text, and one action brings the earlier text back
+
+### Requirement: Finish and stop
+
+Finish MUST return the changed documents to the command only if each change is saved and no fault exists. Stop MUST return without that condition.
+The page MUST NOT record, approve, cancel or call a model.
+
+#### Scenario: Finish with a fault
+- **WHEN** the operator selects Finish and a fault exists
+- **THEN** the page shows the fault and the session continues
+
+#### Scenario: Stop
+- **WHEN** the operator selects Stop, or presses Ctrl-C in the terminal
+- **THEN** the saved text stays on disk, and a later `aegean edit` continues from it
+
+### Requirement: Local access only
+
+The server MUST listen on the IPv4 loopback address only. It MUST answer only the page that the command opened.
+It MUST offer only the reads, saves, checks, comparisons and results in this specification, and it MUST NOT accept a file path.
+
+#### Scenario: Wrong origin
+- **WHEN** a request has another Host or Origin, no session key or a used start code
+- **THEN** the server refuses it, and the answer contains no document text
+
+#### Scenario: Another request
+- **WHEN** a request names an unknown document, an unknown route or a body above the limit
+- **THEN** the server refuses it and changes nothing
+
+#### Scenario: End of the session
+- **WHEN** the session ends by Finish, Stop, Ctrl-C or the end of the authorisation
+- **THEN** no listener remains, and a late save changes nothing
+
+### Requirement: Route to the approval
+
+At the specification review the guide MUST offer the editor first and show the faults. After Finish with changes it MUST record the edits and start the approval of that project.
+Over SSH, or when the browser does not open, it MUST keep the present ways to read and edit.
+
+#### Scenario: Finish with changes
+- **WHEN** the editor returns changed documents and the project uses local approval
+- **THEN** the guide runs `aegean resume`, names the changed documents and starts the typed `aegean approve`
+
+#### Scenario: Comment approval
+- **WHEN** the editor returns changed documents and the project uses `github-comments`
+- **THEN** the guide runs `aegean resume` and shows the comment that the operator must post
+
+#### Scenario: Finish without changes
+- **WHEN** the editor returns no changed document and no edit is unrecorded
+- **THEN** the guide runs no record command and offers the approval
+
+#### Scenario: SSH session
+- **WHEN** the terminal is an SSH session
+- **THEN** the guide starts no server and shows the file paths
+
+### Requirement: Request document
+
+The guide MUST open the same editor for a new request, through `aegean edit --request FILE`. `aegean prepare` MUST get exactly the saved text.
+The command MUST refuse a file outside the private request folder.
+
+#### Scenario: Written request
+- **WHEN** the operator writes a request and selects Finish
+- **THEN** `aegean prepare` gets the saved file, and the file stays private
+
+#### Scenario: Unchanged template
+- **WHEN** the operator selects Finish without a change to the template
+- **THEN** no run is prepared
+
+#### Scenario: Another file
+- **WHEN** FILE is outside the private request folder, or is a link
+- **THEN** the command names the reason and starts no server
+
+### Requirement: Keyboard, display and records
+
+Each action MUST work from the keyboard, in a light and a dark theme, with WCAG 2.2 AA contrast.
+The private log MUST record times and counts only, without document text or paths.
+
+#### Scenario: Keyboard only
+- **WHEN** the operator uses only the keyboard
+- **THEN** the operator can change a document, go to a fault, compare, restore and finish
+
+#### Scenario: Log content
+- **WHEN** a session ends
+- **THEN** the log has the duration and the numbers of saves, conflicts, refusals and changed documents, and no text from a document
