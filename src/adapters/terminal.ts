@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline/promises';
-import { emitKeypressEvents, clearScreenDown, moveCursor, clearLine, cursorTo } from 'node:readline';
+import { emitKeypressEvents, clearScreenDown, moveCursor, cursorTo } from 'node:readline';
 import { styleText } from 'node:util';
 import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
@@ -157,11 +157,14 @@ export function terminalUi(input: Input = process.stdin, output: Output = proces
     async task<T>(label: string, work: () => Promise<T>): Promise<T> {
       const frames = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏', started = Date.now(); let tick = 0;
       const seconds = () => `${Math.floor((Date.now() - started) / 1000)} s`;
-      const clear = () => { clearLine(output, 0); cursorTo(output, 0); };
-      const draw = () => { clear(); output.write(fit(`${frames[tick % frames.length]} ${label} ${seconds()}`)); };
+      // One write for each frame, over the old text, with the cursor hidden: an erased line or a moving cursor flickers.
+      const clear = () => { output.write('\r\x1b[K'); };
+      const draw = () => { output.write(`\x1b[?25l\r${fit(`${frames[tick % frames.length]} ${label} ${seconds()}`)}\x1b[K`); };
+      const showCursor = () => { output.write('\x1b[?25h'); };
+      process.once('exit', showCursor);
       spinner = { clear, draw }; draw();
       const timer = setInterval(() => { tick++; draw(); }, 120);
-      const end = (mark: string) => { clearInterval(timer); spinner = undefined; clear(); output.write(`${mark} ${label} ${paint('dim', `(${seconds()})`)}\n`); };
+      const end = (mark: string) => { clearInterval(timer); process.off('exit', showCursor); spinner = undefined; output.write(`\r\x1b[K${mark} ${label} ${paint('dim', `(${seconds()})`)}\n\x1b[?25h`); };
       try { const value = await work(); end(paint('green', '✔')); return value; }
       catch (error) { end(paint('red', '✖')); throw error; }
     },

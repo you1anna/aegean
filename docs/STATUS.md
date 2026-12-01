@@ -25,6 +25,17 @@ Expand the record for the result under review. Older installation and branch not
 <details>
 <summary>Source checks, host observations and trial history</summary>
 
+## 1 December 2026: Guide spinner without flicker
+
+The spinner left the cursor visible and erased its line before each frame, in three writes. Each frame is now one write over the old text, with the cursor hidden.
+The cursor shows again after success, failure, Ctrl-C and a process exit. A signal that ends the process without a handler leaves it hidden; `tput cnorm` shows it.
+The operator asked for a direct push to `main` without a PR or CI. This is an exception to the rule in `AGENTS.md` for code changes.
+Checks with the pinned Node runtime: `npm ci`, `npm run check` and `npm test` passed, with 266 TypeScript tests and 26 script tests.
+The new test failed on the old code. A pseudo-terminal check showed the cursor again after Ctrl-C and after a process exit.
+Not established: the visual result in a live terminal. CI did not run on this commit, and no installed release has the change.
+
+Next step: the operator installs this source and runs `aegean qualify`. The canary in the next entry then runs on the new release.
+
 ## 1 December 2026: Saved-request fix installed and qualified
 
 This entry replaces the next step of the 26 November entry.

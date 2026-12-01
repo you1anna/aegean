@@ -329,6 +329,32 @@ test('the terminal selects with arrow keys or a number, applies defaults and sto
   assert.match(t.screen(), /✔ Work/); assert.match(t.screen(), /✖ Work/);
 });
 
+test('the spinner draws each frame in one write with the cursor hidden and always shows the cursor again', async context => {
+  context.mock.timers.enable({ apis: ['setInterval'] });
+  const SHOW = '\x1b[?25h', HIDE = '\x1b[?25l', before = process.listenerCount('exit');
+  for (const fails of [false, true]) {
+    const output = Object.assign(new PassThrough(), { isTTY: true, columns: 60 }), writes: string[] = [];
+    output.write = ((chunk: unknown) => { writes.push(String(chunk)); return true; }) as typeof output.write;
+    const ui = terminalUi(Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => undefined }), output);
+    let settle!: () => void;
+    const work = new Promise<void>((resolve, reject) => { settle = () => fails ? reject(new Error('failed')) : resolve(); });
+    const done = ui.task('Work', () => work);
+    context.mock.timers.tick(120 * 3);
+    assert.equal(writes.length, 4, 'one write for each frame');
+    for (const frame of writes) { assert.ok(frame.startsWith(`${HIDE}\r`), JSON.stringify(frame)); assert.match(frame, /^\x1b\[\?25l\r[⠋⠙⠹⠸] Work \d+ s\x1b\[K$/); }
+    ui.note('A message.');
+    assert.match(stripVTControlCharacters(writes.join('')), /A message\.\n/);
+    // A process exit during the work shows the cursor again.
+    assert.equal(process.listenerCount('exit'), before + 1);
+    (process.listeners('exit').at(-1) as () => void)(); assert.equal(writes.at(-1), SHOW);
+    settle();
+    if (fails) await assert.rejects(done, /failed/); else await done;
+    assert.ok(writes.join('').lastIndexOf(SHOW) > writes.join('').lastIndexOf(HIDE));
+    assert.equal(process.listenerCount('exit'), before);
+    const count = writes.length; context.mock.timers.tick(1200); assert.equal(writes.length, count, 'no frame after the end');
+  }
+});
+
 test('the banner shows the mark in the colours that the terminal supports and fits the width', () => {
   const stream = (depth?: number) => Object.assign(new PassThrough(), { isTTY: true, ...(depth ? { getColorDepth: () => depth } : {}) });
   const plain = brandLines(59, stream(1));
