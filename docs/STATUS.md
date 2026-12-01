@@ -25,6 +25,21 @@ Expand the record for the result under review. Older installation and branch not
 <details>
 <summary>Source checks, host observations and trial history</summary>
 
+## 1 December 2026: Saved-request fix installed and qualified
+
+This entry replaces the next step of the 26 November entry.
+The primary host has `0.1.0-7074dec71684` (source `90ec041`, policy 0.8.0), installed on 27 November 2026. It includes PR #3.
+The qualification reports of 27 November match the installed artifact hash. They record 12 of 12 passes for builder isolation and 4 of 4 for the protected verifier.
+On 1 December 2026, `doctor --require prerequisites` and `project check` on the pilot project passed. No run was active.
+
+Not established: no canary has run on this release. No live guide used the fix. No real run has passed the specification approval.
+
+Finding from the source, not from a live run: the guide keeps each saved limit that is not refused as the suggested value.
+Saved limits of 30 minutes, 6 calls and 20 active minutes thus give 1440, 6 and 20. The operator must enter 12 calls and 60 active minutes.
+
+Next step: the operator runs the canary through `aegean guide`, with limits of 1440 minutes, 12 calls and 60 active minutes.
+Capture the console output and write a pilot note. Record the baseline for task 0.2 of the guided specification.
+
 ## 26 November 2026: Canary stopped at the request step
 
 The canary did not create a run. [Pilot notes](PILOT-NOTES.md) record it as `canary-01`.
