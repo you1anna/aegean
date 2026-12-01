@@ -1,0 +1,15 @@
+import { EditorState } from '@codemirror/state';
+import { EditorView, keymap, lineNumbers, highlightSpecialChars, drawSelection, highlightActiveLine } from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { search, searchKeymap, openSearchPanel } from '@codemirror/search';
+import { linter, lintGutter } from '@codemirror/lint';
+import { syntaxHighlighting, defaultHighlightStyle, Language, defineLanguageFacet, languageDataProp } from '@codemirror/language';
+import { parser as md, GFM } from '@lezer/markdown';
+import { MergeView, unifiedMergeView } from '@codemirror/merge';
+const data = defineLanguageFacet({}); const parser = md.configure([GFM, { props: [languageDataProp.add({ Document: data })] }]);
+const language = new Language(data, parser, [], 'markdown');
+const faults = linter(view => { const out = []; let n = 0; for (const line of view.state.doc.iterLines()) { const m = /^(#{1,6}) Requirement:/.exec(line); if (m && m[1].length !== 3) out.push({ from: n, to: n + line.length, severity: 'error', message: 'Use level 3' }); n += line.length + 1; } return out; }, { delay: 50 });
+const nonce = document.querySelector('meta[name=nonce]')?.content;
+const extensions = [lineNumbers(), highlightSpecialChars(), history(), drawSelection(), EditorState.allowMultipleSelections.of(true), highlightActiveLine(), syntaxHighlighting(defaultHighlightStyle), search({ top: true }), lintGutter(), faults, keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap]), language, EditorView.lineWrapping, ...(nonce ? [EditorView.cspNonce.of(nonce)] : [])];
+let view = new EditorView({ parent: document.getElementById('root'), state: EditorState.create({ doc: '', extensions }) });
+window.lab = { set: async t => view.setState(EditorState.create({ doc: t, extensions })), get: () => view.state.doc.toString(), insert: (at, t) => { view.dispatch({ changes: { from: Math.min(at, view.state.doc.length), insert: t } }); void view.contentDOM.offsetHeight; }, height: () => view.contentDOM.offsetHeight, special: () => document.querySelectorAll('.cm-specialChar').length, faults: () => document.querySelectorAll('.cm-lintRange-error, .cm-lint-marker-error').length, search: () => { openSearchPanel(view); return Boolean(document.querySelector('.cm-search')); }, undo: () => true, merge: () => typeof MergeView === 'function' && typeof unifiedMergeView === 'function', styled: () => getComputedStyle(view.scrollDOM).display === 'flex' };

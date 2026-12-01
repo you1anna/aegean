@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { connect } from 'node:net';
 import { request as httpRequest } from 'node:http';
 import { execFile } from 'node:child_process';
-import { link, mkdir, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { createSession, sampleRun } from '../server.mjs';
@@ -164,6 +164,15 @@ test('the checks find each late fault and accept a complete draft', async () => 
     const bad = await check({ ...texts, 'allowed-paths': 'src/\n../x\n' }); assert.deepEqual(bad.faults.map(f => [f.stage, f.line]), [['verifier', 2]]);
     assert.ok((await faults({ design: 'x'.repeat(60_000) })).includes('first Builder call')); assert.ok((await faults({ contract: texts.contract + 'x'.repeat(60_000) })).includes('test Auditor call'));
     const hidden = await check({ ...texts, design: 'a\nb​c‮d\n' }); assert.deepEqual(hidden.warnings.filter(w => w.document === 'design').map(w => [w.message, w.line]), [['Hidden character U+200B', 2], ['Hidden character U+202E', 2]]);
+  } finally { await s.close(); }
+});
+test('an answer file has at most five one-line answers, and no answer changes the request', async () => {
+  const s = await open();
+  try {
+    assert.equal((await s.post('/api/request', { text: '# Goal\nx\n' }, s.auth)).status, 200); const one = { question: 'q?', answer: 'a' };
+    for (const answers of [null, 'x', Array(6).fill(one), [{ question: 'q?' }], [{ question: 'q?', answer: ' ' }], [{ question: 'q?', answer: 'a\n# Goal' }], [{ question: 'q?', answer: 'x'.repeat(401) }]]) assert.equal((await s.post('/api/answers', { answers }, s.auth)).status, 400);
+    assert.equal((await s.post('/api/answers', { answers: [one] })).status, 401); assert.equal((await s.post('/api/answers', { answers: [one] }, s.auth)).status, 200);
+    assert.equal(await readFile(join(s.run, 'request.md'), 'utf8'), '# Goal\nx\n'); assert.equal(await readFile(join(s.run, 'clarifications.md'), 'utf8'), '# Clarifications\n\n- q? a\n'); assert.equal((await stat(join(s.run, 'clarifications.md'))).mode & 0o077, 0);
   } finally { await s.close(); }
 });
 test('questions are refused unless they have the agreed form, and live calls are off', async () => {

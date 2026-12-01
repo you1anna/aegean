@@ -90,12 +90,12 @@ test('hidden and direction characters show in place and as warnings', async () =
   const s = await open({ prepare: sample => writeFile(join(sample.folder, 'design.md'), 'a​b ‮abc‬\n') });
   try { await s.click('doc-design'); await wait(300); assert.equal(await s.page.evaluate("document.querySelectorAll('.cm-specialChar').length"), 3); assert.equal(await s.page.evaluate("[...document.querySelectorAll('#panel li button')].filter(b => /Hidden character/.test(b.textContent)).length"), 3); } finally { await s.close(); }
 });
-test('questions: the recommended answer comes first, and the answers go into the request', async () => {
+test('questions: the recommended answer comes first, and the answers do not change the request', async () => {
   const s = await open();
   try {
     await s.click('step-describe'); await s.click('ask'); await s.until("document.querySelectorAll('.card').length === 3"); assert.equal(await s.page.evaluate("document.querySelectorAll('.option input:checked').length"), 3); assert.match(await s.page.evaluate("document.querySelector('.card .option').textContent"), /recommended/);
     await s.click('q1-scout'); await s.page.evaluate("(()=>{const i=document.querySelectorAll('.card')[2].querySelector('input[type=text]');i.value='Yes, as \"total\"';i.dispatchEvent(new Event('input'));})()"); await s.click('answered'); await s.until("document.getElementById('side')");
-    const text = await readFile(join(s.run, 'request.md'), 'utf8'); assert.match(text, /^# Goal\nThe list must refuse/); assert.match(text, /# Clarifications\n- What happens .+\? Refuse only that action and continue\n- When are two items equal\? The Scout decides\.\n- Must the output .+\? Yes, as "total"\n/);
+    const request = await readFile(join(s.run, 'request.md'), 'utf8'), text = await readFile(join(s.run, 'clarifications.md'), 'utf8'); assert.equal(request, '# Goal\nThe list must refuse an item that it already holds.\n'); assert.match(text, /# Clarifications\n\n- What happens .+\? Refuse only that action and continue\n- When are two items equal\? The Scout decides\.\n- Must the output .+\? Yes, as "total"\n/);
   } finally { await s.close(); }
 });
 test('changes and restore: one action brings the earlier text back', async () => {

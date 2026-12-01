@@ -84,6 +84,12 @@ export async function createSession({ folder, run, live = false, now = Date.now,
       busy = true; try { send(res, 200, await asker({ provider, request, live }).catch(error => { throw new Refused(502, error.message.slice(0, 300)); })); } finally { busy = false; } return;
     }
     if (route === 'POST /api/request') { const { text } = await body(req); if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 60_000) throw new Refused(400, 'A request of 1 to 60000 bytes is necessary.'); await writeFile(join(run, 'request.md'), text, { mode: 0o600 }); send(res, 200, { saved: true }); return; }
+    // The answers have their own file: the request is bound when the run is prepared, so an answer must not change it.
+    if (route === 'POST /api/answers') {
+      const { answers } = await body(req), ok = value => typeof value === 'string' && value.trim() && value.length <= 400 && !/[\r\n]/.test(value);
+      if (!Array.isArray(answers) || answers.length > 5 || !answers.every(a => ok(a?.question) && ok(a.answer))) throw new Refused(400, 'At most five answers are necessary.');
+      await writeFile(join(run, 'clarifications.md'), `# Clarifications\n\n${answers.map(a => `- ${a.question} ${a.answer}`).join('\n')}\n`, { mode: 0o600 }); send(res, 200, { saved: true }); return;
+    }
     if (route === 'POST /api/finish') {
       const { digests } = await body(req); await store.assertOpen(); const documents = await store.all(), result = await check(await texts());
       if (documents.some(d => digests?.[d.id] !== d.digest)) throw new Refused(409, 'A change is not saved.');

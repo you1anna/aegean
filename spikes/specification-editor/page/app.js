@@ -177,7 +177,8 @@ function drawDescribe() {
   } }, 'Ask follow-up questions');
   $('main').replaceChildren(el('div', { class: 'page' }, el('div', { class: 'sheet' }, el('h1', {}, 'What do you want to build?'), el('p', {}, 'One sentence is enough. The next step asks at most five questions about the decisions that change the result.'), fields, el('div', { class: 'row' }, choice, button, el('button', { class: 'plain', type: 'button', onclick: () => show('documents') }, 'Skip the questions')))));
 }
-const requestText = (answers = []) => SECTIONS.filter(([name]) => state.request?.[name]?.trim()).map(([name]) => `# ${name}\n${state.request[name].trim()}\n`).join('\n') + (answers.length ? `\n# Clarifications\n${answers.map(a => `- ${a.question} ${a.answer}`).join('\n')}\n` : '');
+const oneLine = text => text.replace(/\s+/g, ' ').trim().slice(0, 400);
+const requestText = () => SECTIONS.filter(([name]) => state.request?.[name]?.trim()).map(([name]) => `# ${name}\n${state.request[name].trim()}\n`).join('\n');
 function drawQuestions() {
   const cards = state.questions.map((q, n) => {
     const name = `q${n}`, pick = (value, label, tag) => { const radio = el('input', { type: 'radio', name, id: `${name}-${value}`, onchange: () => { state.answers[n].choice = value; } }); radio.checked = state.answers[n].choice === value; return el('label', { class: 'option' }, radio, label && el('span', {}, label, tag && el('em', {}, tag))); };
@@ -189,7 +190,7 @@ function drawQuestions() {
   $('main').replaceChildren(el('div', { class: 'page' }, el('div', { class: 'sheet' }, el('h1', {}, state.questions.length ? `${state.questions.length} ${state.questions.length === 1 ? 'question' : 'questions'} before the draft` : 'No questions'), el('p', {}, state.questions.length ? 'The recommended answers are selected. Change the ones that you disagree with, or save them all as they are.' : 'Describe the work first, or continue to the documents.'), cards,
     el('div', { class: 'row' }, el('button', { class: 'primary', type: 'button', id: 'answered', onclick: async () => {
       const answers = state.questions.map((q, n) => { const a = state.answers[n]; return { question: q.question, answer: a.choice === 'scout' ? 'The Scout decides.' : a.choice === 'other' ? a.other.trim() || 'The Scout decides.' : q.options[a.choice] }; });
-      try { await api('POST', '/api/request', { text: requestText(answers) }); report('Request saved. The prototype now shows sample documents.'); show('documents'); } catch (error) { report(error.message, true); }
+      try { await api('POST', '/api/request', { text: requestText() }); await api('POST', '/api/answers', { answers: answers.map(a => ({ question: oneLine(a.question), answer: oneLine(a.answer) })) }); report('Answers saved. The prototype now shows sample documents.'); show('documents'); } catch (error) { report(error.message, true); }
     } }, 'Save the answers and continue'), el('button', { class: 'plain', type: 'button', onclick: () => show('describe') }, 'Back')))));
 }
 function show(step) {
