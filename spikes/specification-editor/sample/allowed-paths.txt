@@ -1,0 +1,5 @@
+# Paths that the Builder may create, change or delete. One path on each line.
+# A path that ends with / allows each file below that directory.
+app.cjs
+src/
+test/

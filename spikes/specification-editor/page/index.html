@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csp-nonce" content="{{nonce}}">
+<title>Specification</title>
+<link rel="stylesheet" href="/app.css">
+<script type="importmap" nonce="{{nonce}}">{{imports}}</script>
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header class="bar">
+  <div class="mark" aria-label="Aegean">&Lambda;EGE&Lambda;N</div>
+  <nav class="steps" aria-label="Steps">
+    <button id="step-describe" type="button">Describe</button>
+    <button id="step-questions" type="button">Questions</button>
+    <button id="step-documents" type="button">Documents</button>
+    <span class="later">Approve in the terminal</span>
+  </nav>
+  <div class="state"><span id="saved" role="status" aria-live="polite"></span><span id="left"></span></div>
+  <button id="stop" class="ghost" type="button">Stop</button>
+  <button id="finish" class="primary" type="button">Finish</button>
+</header>
+<main id="main"><p class="wait">Connecting…</p></main>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+</body>
+</html>
