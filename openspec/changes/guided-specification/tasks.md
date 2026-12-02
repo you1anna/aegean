@@ -31,6 +31,8 @@ The page of the specification editor shows the questions later, in its task grou
 - [ ] 3.2 Add `aegean clarify` after `prepare` and the authorisation, through the existing admission control and role adapter, with its own role name and a reader for `structured_output`.
   Save the questions as the result of the call; the questions are then pending, with no ledger event. Test that a refused admission makes no process start,
   that the effect key differs from the key of the draft, and that a retry after a completed call makes no new call.
+  The command opens the run session before the call, so the local generation is set before a question exists; the editor refuses a run with generation 0.
+  Test that the local generation is not 0 when the questions are pending.
 - [ ] 3.3 Add the answer function: it writes `clarifications.md` atomically under the run lock only (`executionLock`, not the decision wrapper), writes no ledger and refuses each change after the seal.
   It takes the owner kind and the session ID from its caller, so the page of the specification editor keeps its edit lease.
   Ask the questions in the terminal with `select`. Make `resume` seal the answers, no questions or the skip once, with exclusive creation and a sync,
