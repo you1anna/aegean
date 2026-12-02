@@ -37,6 +37,10 @@ See [Why](proposal.md#why) for the evidence. These facts shape the design:
 
 A pure domain function takes the bytes or the read error of each file, the result of the Git byte check, the sizes and the CLI report. `resume`, `status`, `approve` and the editor use it.
 In a project with `* text=auto`, Git stored a file with CRLF line ends as 20 bytes, and the file had 22. Today the record step then commits and refuses, as for an invalid byte.
+The byte check makes one worktree check and two `git hash-object --stdin-paths` calls, with and without `--no-filters`, for each check. Task 1.3 records its time.
+
+The record step stages the change folder with `git add --force`, so it also stages a file that `.gitignore` names. So a `.DS_Store` file from Finder, or the swap file of an outside editor, is a fault.
+Its correction tells the operator to delete the file. `status` and the page show it before Finish.
 
 **Headings.** OpenSpec 2.0.0 reads `/^###\s*Requirement:\s*(.+)\s*$/i`, so it accepts any letter case and any number of spaces.
 It skips a heading in a fenced code block. `publicRequirements` reads only `### Requirement: ` with one space, and it reads fenced lines too.
@@ -170,7 +174,8 @@ A save holds the run lock only for its check and its write, a few milliseconds. 
    `recover` makes its lock folder with its own `mkdir`, so it calls the same function. The budget lock and the host configuration lock do not delete the lease.
 
 So while the lease exists, no other command of this host held the run lock after the ledger read. This depends on a rule of the present source: each write to the ledger record of a run happens under the lock of that run.
-The writers are `resume`, the typed decisions, `cancel` and `recover`. `prepare` creates the run before an editor can open it. A guard test lists these writers and fails for a new writer outside the lock.
+The writers are `resume`, the typed decisions, `cancel` and `recover`. `prepare` creates the run before an editor can open it.
+A guard test lists the call sites that write the ledger record of a run. It fails when a call site is added or moved, so a reviewer must check the lock of that call. It cannot prove the lock itself.
 
 **A save.**
 
@@ -260,8 +265,8 @@ A pilot needs two typed confirmations in the terminal: the authorisation before 
 
 | Area | Plan |
 | --- | --- |
-| Capacity | One operator, one run, six documents. Limits: 200,000 bytes for a document, one save in flight, a lock of a few milliseconds for each save. One ledger read when the page opens, and none for a save. The archive copy: 256 files and 4,000,000 bytes. Measured typing cost above. |
-| Concurrency | A queue for the saves of a session, the run lock for each check and write, and an edit lease that each other command deletes. A guard test keeps each ledger writer of a run under the run lock. Tests force the order of two saves, a command during the ledger read of the open, a save during the typed approval, an approval between two saves and `recover` during a session. No lock during human time, and no automatic lock removal. |
+| Capacity | One operator, one run, six documents. Limits: 200,000 bytes for a document, one save in flight, a lock of a few milliseconds for each save. One ledger read when the page opens, and none for a save. The archive copy: 256 files and 4,000,000 bytes. Measured typing cost above. Not measured yet: the time of the Git byte check after a save (task 1.3). |
+| Concurrency | A queue for the saves of a session, the run lock for each check and write, and an edit lease that each other command deletes. A guard test fails when a call site that writes the ledger record of a run changes, so a reviewer checks its lock. Tests force the order of two saves, a command during the ledger read of the open, a save during the typed approval, an approval between two saves and `recover` during a session. No lock during human time, and no automatic lock removal. |
 | Data integrity | Exact-text tests for each character class and line ending. A stop at each step of a save leaves the complete old or new text, and the next save removes the staging file. The file and its folder are synced. Git gets no commit unless the staged bytes equal the files, and each digest reads bytes. |
 | Code quality | One parser for each rule and one file adapter for each read and write. Layer tests cover the new modules. The server has no framework. CodeMirror is the only new dependency, with exact pins. |
 | Verification | Domain, HTTP and guide tests in CI, and a parity test with the pinned OpenSpec CLI. One script drives Chrome on the host through the DevTools protocol, with the WebSocket of Node and no new package. The prototype passes 26 of 26 tests. They do not cover a save in progress, a linked parent folder, read errors in the checks, a file other than the six documents, or the heading forms that only OpenSpec accepts. In one manual run, each of 10 removed controls made a test fail; CI does not repeat that run. Gaps: no browser in CI, because the runner's version changes; Safari by hand; no power-loss test, so the plan claims durability only for a process stop. |

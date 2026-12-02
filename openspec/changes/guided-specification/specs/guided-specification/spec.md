@@ -74,6 +74,14 @@ An answer MUST NOT change after the seal. The draft input, the identity of the d
 - **WHEN** the operator skips the questions
 - **THEN** `aegean resume` seals the skip before the draft, and no question call occurs
 
+#### Scenario: No question call
+- **WHEN** no question call started for the run and the operator runs `aegean resume`
+- **THEN** `aegean resume` seals the state "not asked" with no model call, and drafts as before this change
+
+#### Scenario: Question call with an unknown outcome
+- **WHEN** a question call started and its outcome is unknown
+- **THEN** `aegean resume` seals nothing, starts no draft and names `aegean recover`
+
 #### Scenario: Interrupted answers
 - **WHEN** the session stops after the clarify call and before the last answer
 - **THEN** a later `aegean guide` shows the questions and the saved answers without a new model call

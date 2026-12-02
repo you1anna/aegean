@@ -82,6 +82,10 @@ The request does not change, because `prepare` and the authorisation bind it. Th
 It writes `clarifications.sealed.json` once: the questions, the answers or the skip, and their digest. It creates the file only if it does not exist, syncs it and then drafts.
 A run has at most one seal. No ledger event falls between the seal and the draft call, so a retry keeps the key of the draft.
 
+A run without a question call gets a seal of the state "not asked", with no model call. An example is a script that runs `prepare`, the authorisation and `resume`.
+So such a run drafts as today. The guide gives the warning for a skip (decision 3); `resume` gives no warning for this state.
+If a question call started and its outcome is unknown, `resume` seals nothing, starts no draft and names `aegean recover`.
+
 **Binding.**
 
 - The draft prompt takes the answers from the seal only.

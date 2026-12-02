@@ -24,7 +24,9 @@ Order, from [decisions 7 and 8](design.md#decisions-of-the-operator) of the oper
 - [ ] 1.2 Add a parity test that runs the pinned OpenSpec CLI from `tools/` and the parser on the same files. Install `tools/` in CI for it, and record the added CI time.
   Verify the final names and IDs of both readers on each heading fixture of task 1.1, and that a changed parser rule makes the test fail.
 - [ ] 1.3 Add the pure fault function. It takes the bytes or the read error of each file of the change and the result of the Git byte check. Verify one test for each row of decision 1,
-  a file other than the six documents (a valid nested specification file, a `.gitattributes` file and a path that differs only in letter case), a complete draft and a repeated call.
+  a file other than the six documents (a valid nested specification file, a `.gitattributes` file, a `.DS_Store` file, an editor swap file and a path that differs only in letter case),
+  a complete draft and a repeated call. Verify that the correction of a left file tells the operator to delete it.
+  Record the time of the Git byte check on the largest draft, with one worktree check and two `git hash-object --stdin-paths` calls.
 - [ ] 1.4 Add a byte mode to the process adapter for Git output, and use it for `committedSpecDigest`, the record comparison and the private copy.
   Build the private copy from the six blobs of the change at the checked commit and, from the base commit, `openspec/config.yaml`, `openspec/schemas/` and `openspec/specs/contract/spec.md` only.
   Accept modes 100644 and 100755 only. Apply the limits of [decision 1](design.md#1-one-owner-for-the-checks), the path rules of the Builder snapshot and exclusive file creation.
@@ -55,7 +57,7 @@ Order, from [decisions 7 and 8](design.md#decisions-of-the-operator) of the oper
   and a folder that a test hook replaces between the check and the use, for reads and for saves.
 - [ ] 2.3 Add the document store of [decision 6](design.md#6-a-short-lock-for-each-save): the queue, the short run lock, the edit lease, the owner kind in the lock record,
   the deletion of the lease in `executionLock` and in `recover`, the wait of `resume` and `approve`, the stop on Ctrl-C after a save, the syncs and the removal of staging files.
-  Add a guard test that lists each ledger writer of a run and fails for a writer outside the run lock.
+  Add a guard test that lists each call site that writes the ledger record of a run, and fails when one is added or moved, so a reviewer checks its lock.
   Verify with a forced order: two saves from one version, a command during the ledger read of the open, a save during the typed approval, an approval between two saves,
   `recover` during a session, and a save that reads no ledger. Verify a stop with the lock held, then `resume` (it waits, refuses and names `aegean recover`), then `aegean recover`.
   Verify a stop at each step of a save, a failed sync before and after the rename, an outside edit, and each character class.

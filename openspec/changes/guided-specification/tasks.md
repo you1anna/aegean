@@ -35,6 +35,7 @@ The page of the specification editor shows the questions later, in its task grou
   Ask the questions in the terminal with `select`. Make `resume` seal the answers, no questions or the skip once, with exclusive creation and a sync,
   and draft with no ledger event between the seal and the call. Refuse to draft before.
   Test an interruption after the call, after each answer and after the seal, partial answers with no ledger write, an answer after the seal, and that the request digest does not change.
+  Test a run without a question call (a seal of "not asked", no model call, a draft as today), and a question call with an unknown outcome (no seal, and `aegean recover` named).
 - [ ] 3.4 Bind the seal. The draft prompt takes the answers from the seal only. The identity of the draft call records the seal digest, and the replay compares it; keep the present rule for the context digest.
   Put the seal digest in the local approval artifact, and check it before `resume` accepts a comment. Show the sealed answers in the terminal only.
   Add a guard test that the run fields of the ledger schema do not change.
