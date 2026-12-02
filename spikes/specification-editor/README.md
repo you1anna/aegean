@@ -37,6 +37,22 @@ Run `npm test`. The browser tests need Google Chrome; set `CHROME` to use anothe
 Faults that these tests found, now corrected: a hidden browser function, an oversized request that held its connection for six seconds,
 direction characters that the library does not mark by default, and a tool guard that read a CLI notice as a tool call.
 
+The control removals were one manual run, and the tests do not repeat it.
+
+## Faults that the review found
+
+An independent review of commit `a64279a` found these faults in the prototype. The plan corrects them; this prototype keeps them, so do not reuse its code.
+
+| Fault | Plan |
+| --- | --- |
+| Two saves from the same version can both succeed: the store checks the digest, and then renames in a separate step. 300 timed trials on one Mac lost no edit; the code still allows it. | [Design decision 6](../../openspec/changes/specification-editor/design.md#6-a-short-lock-for-each-save) |
+| The archive check copies six texts, not each file of the change, so a fault in another file passes. | [Design decision 1](../../openspec/changes/specification-editor/design.md#1-one-owner-for-the-checks) |
+| The page reads `###  Requirement:` with two spaces as a heading, and the test stage does not. Sizes come from the editor text, not the stored bytes. A missing or unreadable review notes file gives no fault. | Design decision 1 |
+| The store checks only the last part of a path for a link. The request and answer routes write without the store. | [Design decision 5](../../openspec/changes/specification-editor/design.md#5-access) |
+| A read from a foreign Origin with a valid key gets the documents. The start code is in a process argument and in the printed output. | Design decisions 4 and 5 |
+| A file with NUL or a control character gives no fault. | Design decision 1 |
+| A stop before the rename leaves a staging file that the next save does not remove. | Design decision 6 |
+
 ## Comparison and live calls
 
 The [lab](lab) folder has its own packages. `npm ci --ignore-scripts` installs them there.
@@ -56,4 +72,5 @@ The [lab](lab) folder has its own packages. `npm ci --ignore-scripts` installs t
 - The time and the tokens of the question call in the product. It uses a higher effort and the project files.
 - Safari, VoiceOver, SSH and a second account on the same computer.
 - The prototype uses a state file in place of the run record, and a constant in place of the required source bytes.
+- The comparison with the first draft and the last recorded revision in Git. The prototype compares with the text at the start of the session.
 - Nobody other than the author used it. One synthetic document set does not show that it is easy to use.

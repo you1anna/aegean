@@ -2,7 +2,8 @@
 
 Status: **proposed, not approved.** This proposal does not authorise implementation, installation or model calls.
 On 1 December 2026 the operator selected a local browser page for this step and answered the [decisions](design.md#decisions-of-the-operator).
-Those answers do not approve this text. A [throwaway prototype](../../../spikes/specification-editor/README.md) tests it.
+On 2 December 2026, after an independent [review](design.md#review-of-1-december-2026), the operator set the order. Those answers do not approve this text.
+A [throwaway prototype](../../../spikes/specification-editor/README.md) tests it.
 
 ## Why
 
@@ -24,16 +25,19 @@ Basis: the source functions and the pinned OpenSpec CLI, on copies of the drafts
 
 ## What Changes
 
-1. **Checks at the review.** One set of checks finds each fault that a later stage refuses for certain.
+1. **Checks at the review.** One set of checks finds each fault that a later stage refuses for certain, in the exact recorded files of the change.
    This includes a conflict with the present specifications of the project, which today stops the archive after the merge.
    `aegean status` shows the faults and `aegean approve` refuses them. The checks apply to an edit from any editor.
+   They ship first, as their own pull request, and are installed before the editor work starts.
 2. **A browser editor.** `aegean edit --run ID` opens a local page with the six specification documents.
    The operator edits the exact text. The page saves by itself and shows what each stage reads from the document.
 3. **One step to the approval.** "Finish" returns to the guide. The guide records the edits and starts the typed approval.
    The pager, the file paths and the operator's own editor stay available.
 4. **The request in the same editor.** "Write the request now" opens the same page with one field for an idea.
+   This change owns the request form.
 5. **The question screen.** The page shows the questions of the guided specification before the draft and saves the answers.
    A terminal command makes the call. The page never starts a model call.
+   Items 4 and 5 come last, after the document editor and after the questions work in the terminal.
 
 ## Capabilities
 
@@ -55,13 +59,15 @@ None. `openspec/specs/` contains no capability.
 
 ## Effect on guided specification
 
-This change is separate because its groups 1 to 5 need no policy change and can ship first. The guided specification keeps the question call, its limits and the answer file.
-The text of its task groups 2 and 3 already includes the operator's answers of 1 December. If the operator approves this change, these other parts change:
+This change is separate because its groups 1 to 5 need no policy change. The guided specification owns the question call, its limits, the state of the questions,
+the answer file and the answers in the terminal. This change adds the page as a client of them. The text of the guided specification already includes
+the operator's answers of 1 and 2 December. If the operator approves this change, these other parts change:
 
 | Part | Change |
 | --- | --- |
 | Task 1.5, summary page first | The editor shows the review notes as the first document. |
-| Task group 4, answers at the review | The editor page hosts the answers. The redraft stays a command. |
+| Task 1.2, summary page from the contract | The editor shows the requirement statements and the allowed paths from the present text. |
+| Task group 4, answers at the review | The answers stay in the terminal. A later change can show them in the page. The redraft stays a command. |
 | Task 1.4, writing rules for the Scout | The rules also give the heading levels and the `## ADDED Requirements` line, so that the fault stops at its source. |
 | Measure "edits no specification file by hand" | Becomes "opens no specification file outside the editor". |
 
@@ -70,12 +76,12 @@ The text of its task groups 2 and 3 already includes the operator's answers of 1
 - Source: one domain module for the checks, a local server adapter, the `edit` command, the guide, the build script, and a small page under `web/`.
 - Dependencies: CodeMirror 6 for the text, with its Markdown grammar and compare view: 8 direct packages, 16 in total, all MIT, with exact pins.
   No framework, no bundler and no agent library.
-- Policy: `0.8.0` stays for groups 1 to 5. The policy identity uses `toolchain.json` values only, and they edit none of them.
-  The question screen (group 6) needs the question call, which changes the policy to `0.9.0`.
-- Size: about 500 lines for the checks, 1,800 for the editor and the guide, 150 for the request and 200 for the question screen, with tests.
-  This is an estimate, not a measurement. The present guide is 1,064 lines with tests.
-- Hosts: each host needs a new installation and `aegean qualify`. An installation ends an open pilot authorisation,
-  because the authorisation binds the installed release. Install between runs.
+- Policy: groups 1 to 5 change no policy value. The policy identity uses `toolchain.json` values only, and they edit none of them.
+  The question screen (group 6) needs the question call, which comes with policy `0.9.0`.
+- Size: about 800 lines for the checks, 2,000 for the editor and the guide, 150 for the request and 200 for the question screen, with tests.
+  The review added the Git copy, the heading parser and the lock to the first estimate. This is an estimate, not a measurement. The present guide is 1,064 lines with tests.
+- Hosts: each host needs a new installation and `aegean qualify`. A run with an open pilot authorisation cannot continue after an installation,
+  because the authorisation binds the installed release. A rollback to the same release restores it until it expires. Install between runs.
 - Documentation: README, WORKFLOW, OPERATIONS, ARCHITECTURE, TESTING, SECURITY, STATUS and the agent skill.
 
 A later proposal gives a run a readable OpenSpec change name and capability, and gives the Scout the present specifications.

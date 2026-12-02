@@ -8,7 +8,7 @@ Let the operator correct the documents that Aegean consumes, and answer the ques
 
 ### Requirement: Open the editor
 
-`aegean edit --run ID` MUST open a drafted run of this host, or a requested run that has questions, in the operator's browser and wait for the result.
+`aegean edit --run ID` MUST open a drafted run of this host, or a requested run whose questions are pending, in the operator's browser and wait for the result.
 It MUST refuse a run in another state, a run of another host, an expired authorisation and a terminal that is not interactive.
 
 #### Scenario: Drafted run
@@ -16,7 +16,7 @@ It MUST refuse a run in another state, a run of another host, an expired authori
 - **THEN** the browser shows the documents of that run and the terminal shows that it waits
 
 #### Scenario: Refused run
-- **WHEN** the run is approved, ended, expired, owned by another host, or requested without questions
+- **WHEN** the run is approved, ended, expired, owned by another host, or requested without pending questions
 - **THEN** the command names the reason and starts no server
 
 #### Scenario: Pipe or script
@@ -85,20 +85,25 @@ The page MUST save a change not later than two seconds after the operator stops 
 ### Requirement: No lost edit
 
 Each save MUST name the version that it started from. If the document on disk differs, the system MUST refuse the save and change nothing.
-The page MUST keep both versions and let the operator compare them and select one.
+The page MUST keep both versions and let the operator compare them and select one. A completed save MUST stay after a process stop or a power loss.
 
 #### Scenario: Edit in another program
 - **WHEN** another program changes the document and the operator then types in the page
 - **THEN** the save is refused and the page shows both versions
 
+#### Scenario: Two saves at once
+- **WHEN** two saves start from the same version of a document
+- **THEN** one save succeeds, the other is refused as a conflict, and the document has the text of the successful save
+
 #### Scenario: Interrupted save
 - **WHEN** the process stops during a save
 - **THEN** the document has the complete old text or the complete new text, and the specification folder has no other file
+- **AND** the next save removes the staging file of the stopped save
 
 ### Requirement: Closed for edits
 
-The system MUST refuse a save when another command executes the run, or when the run left the state in which the page opened it.
-It MUST NOT hold a lock while the operator edits.
+The system MUST refuse a save when another command holds the run lock, or when the run left the state in which the page opened it.
+A save MUST hold the run lock only for its check and its write. The system MUST NOT hold a lock while the operator edits.
 
 #### Scenario: Approved in another terminal
 - **WHEN** the specification is approved in another terminal, in either approval mode, and the operator then types in the page
@@ -106,7 +111,11 @@ It MUST NOT hold a lock while the operator edits.
 
 #### Scenario: Other command
 - **WHEN** the page is open and the operator runs `aegean resume` in another terminal
-- **THEN** the command gets the run lock without a wait for the page
+- **THEN** the command gets the run lock after at most one save, and it never waits for the operator
+
+#### Scenario: Stopped editor
+- **WHEN** the editor process stops while it holds the run lock
+- **THEN** the next command removes that lock, because its process no longer runs
 
 ### Requirement: Checks, comparison and restore
 
@@ -140,8 +149,16 @@ The server MUST listen on the IPv4 loopback address only. It MUST answer only th
 It MUST offer only the reads, saves, checks, comparisons and results in this specification, and it MUST NOT accept a file path.
 
 #### Scenario: Wrong origin
-- **WHEN** a request has another Host or Origin, no session key or a used start code
+- **WHEN** a read or a save has another Host, another Origin, no session key or a used start code
 - **THEN** the server refuses it, and the answer contains no document text
+
+#### Scenario: Start code
+- **WHEN** the command opens the page
+- **THEN** no process argument and no printed line contain the start code, unless the operator asks for an address
+
+#### Scenario: Linked folder
+- **WHEN** a folder between the run directory and a document, the request or the answer file is a link
+- **THEN** the read or the save is refused, and no file outside the run changes
 
 #### Scenario: Another request
 - **WHEN** a request names an unknown document, an unknown route or a body above the limit
@@ -174,9 +191,9 @@ Over SSH, or when the browser does not open, it MUST keep the present ways to re
 
 ### Requirement: Question screen
 
-For a requested run with questions, the page MUST show each question with its reason and its options, and select the recommended option.
-It MUST save one answer for each question in the answer file of the run: an option, the operator's own text, or a decision for the Scout.
-It MUST NOT change the request, and it MUST NOT start the question call.
+For a requested run whose questions are pending, the page MUST show each question with its reason and its options, and select the recommended option.
+It MUST save one answer for each question through the answer function of the guided specification, which the terminal also uses:
+an option, the operator's own text, or a decision for the Scout. It MUST NOT change the request, and it MUST NOT start the question call.
 
 #### Scenario: Recommended answers
 - **WHEN** the operator selects Finish without a change
@@ -197,6 +214,7 @@ It MUST NOT change the request, and it MUST NOT start the question call.
 ### Requirement: Request document
 
 The guide MUST open the same editor for a new request, through `aegean edit --request FILE`. `aegean prepare` MUST get exactly the saved text.
+The form MUST have one field for an idea and optional fields for the limits and the tests of success. This change owns the form.
 The command MUST refuse a file outside the private request folder.
 
 #### Scenario: Written request

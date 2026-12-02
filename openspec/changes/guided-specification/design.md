@@ -20,13 +20,15 @@ The page uses the same facts as the contract; it does not hold new facts.
 | Page section | Source | Owner |
 | --- | --- | --- |
 | Scope | Scout field `scope`, at most 600 characters | Scout |
-| Requirements | The `Requirement:` headings in the contract | Code |
-| Requirement statements | The first sentence under each `Requirement:` heading | Code |
-| Allowed paths | The `allowedPaths` field | Code |
+| Requirements | The `Requirement:` headings in the present contract | Code, each time it shows the page |
+| Requirement statements | The first sentence under each `Requirement:` heading | Code, each time it shows the page |
+| Allowed paths | The present `allowed-paths.txt` | Code, each time it shows the page |
 | Open questions, not covered, project rules, verification | Existing Scout fields | Scout |
 | Answers | The operator answers in the guide | Human |
 
-`parseReviewNotes` stays the exact inverse of `reviewNotes`. The tests check both directions.
+`review-notes.md` stores only the Scout fields and the answers. So an edit of the contract or the allowed paths cannot leave a stale summary.
+Code reads the headings with the heading parser of the [specification checks](../specification-editor/design.md#1-one-owner-for-the-checks).
+`parseReviewNotes` stays the exact inverse of `reviewNotes` for the stored fields. The tests check both directions.
 
 ### 2. Writing rules in the prompt
 
@@ -43,26 +45,42 @@ The rules apply to human prose. They do not change the exact stdout text, field 
 
 ### 3. A guided request without a model call
 
-The page asks for an idea in one field and offers fields for the limits and the tests of success. The request file stays the owner;
-`prepare` binds it as today. If the operator skips the questions and gives no test of success, the guide gives a warning,
-because the Scout then has no check to plan.
+The [specification editor](../specification-editor/specs/specification-editor/spec.md) owns the request form: one field for an idea,
+and optional fields for the limits and the tests of success. The request file stays the owner of the text; `prepare` binds it as today.
+In the terminal, the guide keeps the present request template. If the operator skips the questions and gives no test of success,
+the guide gives a warning, because the Scout then has no check to plan.
 
 ### 4. Questions before the draft
 
 The command `aegean clarify --run ID` makes one call before the draft, after `prepare` and the pilot authorisation.
-The call uses the same role, model, effort, restrictions and context as the draft. Claude is the only provider.
+The call uses the same model, effort, restrictions and context as the draft. Claude is the only provider.
 The output is JSON: `questions`, with 0 to 5 entries. Each entry has a question, a reason, 2 to 4 options and the recommended option.
 The Claude CLI gets the JSON schema and returns the value in `structured_output`. The present reader reads `result` only, so the role needs a reader for that field.
 
-- If there are no questions, the guide continues to the draft.
-- The command writes the questions to a private file in the run directory. `aegean edit --run ID` shows them, with the recommended options selected.
-  The operator can write another answer or select "Let the Scout decide". Over SSH, the guide asks the same questions with `select`.
-- The page saves the answers to `clarifications.md` in the run directory. The request does not change, because `prepare` and the authorisation bind it.
-  The draft input is the request, then the answers.
-- The run records the digest of the questions and the answers. The approval shows the request and the answers together.
-- The operator can skip the clarification. Then no model call occurs.
+**State.** The run records the state of the questions as events: `pending` with the digest of the questions, `answered` with the digest of the answers, or `skipped`.
+
+- If there are no questions, the state is `answered` with no answers, and the guide continues to the draft.
+- `resume` records `answered` with the digest of the answer file when each question has an answer, and then drafts.
+  While a question has no answer, it does not draft. It names the questions and the ways to answer or skip them.
+- The operator can skip the questions. Then no model call occurs.
+
+**Two calls, two identities.** The question call has its own role name, so its effect key differs from the key of the draft.
+Today the key is the role, the repair count and the event count, and an existing key gives back its saved result. A shared key would give the draft the saved questions.
+A retry after a completed question call reads the saved result and makes no new call.
+
+**Answers.** One answer function writes `clarifications.md` in the run directory, atomically and under the run lock. It writes no ledger event,
+because a ledger write needs the network; so a partial save costs no ledger write.
+The guide asks the questions with `select` in the terminal, with the recommended options first. The operator can write another answer or select "Let the Scout decide".
+Later, the page of the [specification editor](../specification-editor/design.md#9-the-question-step) calls the same function.
+The request does not change, because `prepare` and the authorisation bind it. The draft input is the request, then the answers.
+
+**Binding.** The draft event records the digests of the questions and the answers. The local approval binds them in its artifact.
+In comment mode, the comment binds the specification, and `resume` accepts the comment only if the answer file still has the recorded digest.
+The guide and `approve` show the bound answers in the terminal. The pull request never contains them, because the answers are private.
+A changed answer file after the draft makes the draft stale, and the approval is refused.
 
 Admission control counts the call like any other role call. The minimum model calls in the guide limits change from 4 to 5.
+If the pilot authorisation expires between the questions and the draft, no draft call starts, and the run can only be cancelled, as today.
 
 ### 5. Answers at the review
 
@@ -91,12 +109,12 @@ The operator accepted this risk on 26 November 2026, on the condition that the p
 | Area | Plan |
 | --- | --- |
 | Capacity | One extra Scout call for clarification and at most one for a redraft. Admission control limits both. Each call records its tokens. |
-| Concurrency | The guide writes answers only through a command that holds the existing execution lock. A second writer on the same run is refused, as today. |
-| Data integrity | The draft input and the approval bind the request and the clarification digests. A changed answer file makes the draft stale. |
-| Code quality | Prompt text and parsers stay in `src/domain/scout.ts`. Guide steps stay in `src/application/guide.ts`. Effects stay in commands. |
-| Verification | Unit tests for the parsers and the page. Guide tests with a scripted UI. Interruption tests for each new write. One live pilot run. |
+| Concurrency | One answer function writes the answers, and only under the existing run lock. The guide and the page of the specification editor use it. A second writer on the same run is refused, as today. |
+| Data integrity | The question call and the draft have different effect keys. The draft event and both approval modes bind the question and answer digests. A changed answer file makes the draft stale. |
+| Code quality | Prompt text and parsers stay in `src/domain/scout.ts`. The summary uses the heading parser of the specification checks. Guide steps stay in `src/application/guide.ts`. Effects stay in commands. |
+| Verification | Unit tests for the parsers and the page. Guide tests with a scripted UI. Interruption tests for each new write, a retry after a completed question call, partial answers, changed answers in each approval mode and an expiry before the draft. One live pilot run. |
 | Observability | Each pilot note records the question count, the answers that differ from the recommendation, the redraft count, the page size and the review time. |
-| Recovery | An interrupted clarification keeps the questions file; `resume` asks again without a new call. An expired run can only be cancelled, as today. |
+| Recovery | An interrupted clarification keeps the questions; `resume` shows them again without a new call. An expired run can only be cancelled, as today. |
 
 ## Measures of success
 
@@ -126,3 +144,7 @@ On 1 December 2026 the operator added these answers. They do not approve impleme
 7. **Limits.** Decisions 2 and 3 stay.
 8. **Start.** An idea in a sentence or two. Limits and tests of success are optional.
 9. **OpenSpec names.** Readable change and capability names, and the present specifications in the Scout input, come in a later proposal.
+
+On 2 December 2026, after an independent review, the operator added this answer. It does not approve implementation.
+
+10. **Order.** The questions work in the terminal first. The page of the specification editor shows them later, with the request form (its task groups 5 and 6).

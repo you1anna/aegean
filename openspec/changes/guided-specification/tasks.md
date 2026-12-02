@@ -11,28 +11,34 @@ Run `npm ci`, `npm run check` and `npm test` with the pinned Node runtime before
 ## 1. One page to review
 
 - [ ] 1.1 Add the `scope` field to the draft schema, with a limit of 600 characters. Test a missing field and a long field.
-- [ ] 1.2 Build the requirement names, their first sentences and the allowed paths from the draft.
-  Test that the page agrees with the contract. Test a requirement without a statement.
-- [ ] 1.3 Keep `parseReviewNotes` the exact inverse of `reviewNotes`. Extend the round-trip tests for each new section.
+- [ ] 1.2 Build the requirement names, their first sentences and the allowed paths from the present files each time the page is shown,
+  with the heading parser of the [specification checks](../specification-editor/tasks.md) (its task 1.1). Store only the Scout fields and the answers in `review-notes.md`.
+  Test that the page agrees with the contract, also after an edit. Test a requirement without a statement.
+- [ ] 1.3 Keep `parseReviewNotes` the exact inverse of `reviewNotes` for the stored fields. Extend the round-trip tests for each new section.
 - [ ] 1.4 Add the writing rules to the Scout prompt. Test that the prompt holds each rule and no private path.
 - [ ] 1.5 Show the summary page first at `spec-drafted`. Say what the approval covers. Test the guide text with a scripted UI.
 - [ ] 1.6 Change the policy version to `0.9.0`. Test that a `0.8.0` run is cancel-only.
 
 ## 2. Guided request
 
-- [ ] 2.1 Ask for an idea in one field of the request document of the specification editor. Test empty, long and cancelled requests.
-- [ ] 2.2 Save the request on Finish. Test that `prepare` gets the exact text, and the warning for skipped questions without a test of success.
+The [specification editor](../specification-editor/tasks.md) owns the request form, in its task group 5. The warning for skipped questions is task 3.5.
 
 ## 3. Questions before the draft
 
+The page of the specification editor shows the questions later, in its task group 6. It uses the answer function of task 3.3.
+
 - [ ] 3.1 Add the clarify prompt and its output schema in `src/domain/scout.ts`. Start from the corrected prompt of the prototype. Test valid, empty, too many and malformed outputs.
-- [ ] 3.2 Add `aegean clarify` after `prepare` and the authorisation, through the existing admission control and role adapter, with a reader for `structured_output`.
-  Test that a refused admission makes no process start.
-- [ ] 3.3 Show the questions in the specification editor (its task group 6), or in the terminal over SSH. Write `clarifications.md` atomically.
-  Test interruption after the call and after each answer, and that the request digest does not change.
-- [ ] 3.4 Bind the question and answer digests to the draft and show them at approval. Test a changed answer file.
-- [ ] 3.5 Let the operator skip the clarification. Test that a skip makes no model call.
+- [ ] 3.2 Add `aegean clarify` after `prepare` and the authorisation, through the existing admission control and role adapter, with its own role name and a reader for `structured_output`.
+  Record the `pending` event with the digest of the questions. Test that a refused admission makes no process start, that the effect key differs from the key of the draft,
+  and that a retry after a completed call makes no new call.
+- [ ] 3.3 Add the answer function: it writes `clarifications.md` atomically under the run lock, and it writes no ledger event. Ask the questions in the terminal with `select`.
+  Make `resume` record the `answered` event when each question has an answer, and refuse to draft before.
+  Test an interruption after the call and after each answer, partial answers with no ledger write, and that the request digest does not change.
+- [ ] 3.4 Bind the question and answer digests to the draft event and to both approval modes, and show the bound answers in the terminal only.
+  Test a changed answer file in each approval mode, and that the pull request has no answer text.
+- [ ] 3.5 Let the operator skip the questions, and warn when the operator skips them and gives no test of success. Test that a skip makes no model call, and the warning.
 - [ ] 3.6 Change the minimum model calls in the guide limits from 4 to 5. Test the limits questions.
+- [ ] 3.7 Test a pilot expiry between the questions and the draft: no draft call starts, and the run can only be cancelled.
 
 ## 4. Answers at the review
 

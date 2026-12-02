@@ -1,6 +1,7 @@
 # Proposal: guided specification
 
 Status: **proposed, not approved.** This proposal does not authorise implementation, installation or model calls.
+On 2 December 2026, after an independent review, the operator set the order: the questions work in the terminal before the page shows them.
 
 ## Why
 
@@ -18,14 +19,17 @@ human reads, not the detail that the machine roles need.
 
 1. **One page to review.** `review-notes.md` becomes the summary page. It gives a short scope, each requirement name with its first sentence,
    the allowed paths, the open questions, the needs that the draft does not cover and the verification. Code builds
-   most of the page from the draft, so the page cannot disagree with the contract.
+   the requirement statements and the allowed paths from the present files each time it shows the page,
+   so the page cannot disagree with the contract, also after an edit.
 2. **Plain technical English.** The Scout prompt gets a short set of writing rules. The Scout must not repeat the
    requirements in `proposal.md`, `design.md` or `tasks.md`.
-3. **A guided request.** The page of the [specification editor](../specification-editor/proposal.md) asks for an idea in one field.
+3. **A guided request.** The [specification editor](../specification-editor/proposal.md) owns the request form: one field for an idea.
    Limits and tests of success are optional. The operator can still use an editor or a request file.
+   This change warns when the operator skips the questions and gives no test of success.
 4. **Questions before the draft.** If the scope is not clear, the Scout asks up to five questions before it drafts.
-   Each question has options and one recommendation. A terminal command makes the call; the page shows the questions and saves the answers.
-   This uses one more model call.
+   Each question has options and one recommendation. A terminal command makes the call and records the questions.
+   The operator answers in the terminal, and later also in the page of the specification editor; both use one answer function.
+   The draft waits until each question has an answer or the operator skips them. This uses one more model call.
 5. **Answers at the review.** The guide shows each open question with the Scout recommendation. The operator accepts
    it or gives another answer. If an answer changes the scope, the guide offers one redraft with the answers.
 
