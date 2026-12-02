@@ -9,7 +9,8 @@ Find each fault in a drafted specification that a later stage refuses for certai
 ### Requirement: Faults at the review
 
 The system MUST check a drafted specification for each fault that a later stage refuses for certain, and for each requirement that a later stage omits.
-The checks MUST read each file of the change folder, and not only the six documents. A fault MUST name the file, the stage and the correction. A fault in one line MUST name the line.
+The checks MUST read each file of the change folder, and not only the six documents. A file other than the six documents at their fixed paths MUST be a fault.
+A fault MUST name the file, the stage and the correction. A fault in one line MUST name the line.
 
 #### Scenario: Requirement heading at another level
 - **WHEN** the contract has a `Requirement:` heading that is not at level 3
@@ -19,21 +20,33 @@ The checks MUST read each file of the change folder, and not only the six docume
 - **WHEN** a line has no space or two spaces after `###`, another letter case of `Requirement:`, or a requirement heading in a fenced code block
 - **THEN** the line is a fault of the test stage, because OpenSpec and the test stage read it differently
 
+#### Scenario: Closing sequence or long name
+- **WHEN** a requirement heading ends with a closing `#` sequence, or its name has more than 200 characters
+- **THEN** the heading is a fault of the test stage, because OpenSpec and the test stage give different names
+
 #### Scenario: Same headings as OpenSpec
 - **WHEN** the pinned OpenSpec CLI and the heading parser read the same set of files
-- **THEN** both give the same requirement names in the same order, or the parser gives a fault
+- **THEN** both give the same requirement names and IDs in the same order, or the parser gives a fault
 
 #### Scenario: Archive refuses
 - **WHEN** the pinned OpenSpec CLI refuses to archive a private copy of the change with the specifications of the base commit
 - **THEN** the refusal is a fault of the archive stage, with the message from the CLI
 
-#### Scenario: Second specification file
-- **WHEN** the change folder has a specification file other than `specs/contract/spec.md`, valid or not
-- **THEN** the file is a fault of the test stage, because the archive applies its requirements and the test stage does not read them
+#### Scenario: Other file in the change folder
+- **WHEN** the change folder has a file other than the six documents, valid or not, such as a specification file at any depth under `specs/` or a `.gitattributes` file
+- **THEN** the file is a fault, because the archive applies each specification file and the stages read only the six documents
 
 #### Scenario: Link in the private copy
-- **WHEN** the change folder or the `openspec/` folder of the base commit has a link, a submodule or a file of another type
+- **WHEN** a file of the change folder, or a base file that the private copy needs, is a link, a submodule or a file of another type
 - **THEN** the link is a fault, the CLI does not start, and no file outside the private copy changes
+
+#### Scenario: Unrelated base file
+- **WHEN** the base commit has an archived change with a file of more than 200,000 bytes
+- **THEN** the check gives the same result as without that file, because the private copy does not hold it
+
+#### Scenario: Paths that differ only in case
+- **WHEN** two paths of the private copy differ only in letter case or Unicode form
+- **THEN** the paths are a fault, and the CLI does not start
 
 #### Scenario: Requirement that the project already has
 - **WHEN** the contract adds a requirement whose name is in the present specification of the same capability
@@ -57,7 +70,7 @@ The checks MUST read each file of the change folder, and not only the six docume
 
 #### Scenario: Control character
 - **WHEN** a file of the change contains NUL or another control character except tab, line feed and carriage return
-- **THEN** the fault names the file and the line, because Git can show the file as binary in the approval
+- **THEN** the fault names the file and the line, because such a character can change or hide text in the terminal of the approval
 
 #### Scenario: Complete draft
 - **WHEN** a draft has no such fault
@@ -92,35 +105,60 @@ If a check cannot run, the system MUST refuse and name the check. An approved sp
 - **WHEN** the pilot authorisation of the run expired before or during the typed confirmation
 - **THEN** `aegean approve` writes no decision and names the expiry
 
+#### Scenario: Expiry during the comment lookup
+- **WHEN** the project uses `github-comments` and the pilot authorisation expires after `aegean resume` opens the run and before it reads the approval comment
+- **THEN** `aegean resume` records no approval and names the expiry
+
 ### Requirement: Faults do not block work on the draft
 
 The system MUST record an edit that has a fault, and MUST report the fault. Warnings MUST NOT block the approval.
 Open questions, needs that are not covered and OpenSpec warnings are warnings.
-The system MUST refuse to record unsafe input: a path outside the change folder, a link, or a file that is not regular.
 
 #### Scenario: Record with a fault
 - **WHEN** the operator records an edit and the contract has a heading fault or `allowed-paths.txt` is invalid
 - **THEN** the edit is recorded and the result lists the fault
 
-#### Scenario: Unsafe input
-- **WHEN** the operator records an edit and the change folder has a link
-- **THEN** nothing is recorded and the result names the file
+#### Scenario: Invalid byte
+- **WHEN** the operator records a document that contains a byte that is not valid UTF-8
+- **THEN** the run record gets the commit once, the committed digest equals the digest of the files, and the approval refuses the fault
 
 #### Scenario: Status
 - **WHEN** the operator runs `aegean status --run ID` for a drafted run of this host
-- **THEN** the result lists the faults and the documents with unrecorded edits, and states that it checked the working files
+- **THEN** the result lists the faults, each file that it checked on disk, and the files that are new, changed or deleted against the recorded commit
 
 #### Scenario: Open question
 - **WHEN** the draft has an open question and no fault
 - **THEN** the approval states the open question, as before this change, and continues to the confirmation
 
+### Requirement: Record without a partial commit
+
+The system MUST refuse to record unsafe input: a path outside the change folder, a link, a file that is not regular, or a file whose bytes Git would change when it stores them.
+Before it commits, the system MUST compare the staged bytes with the files. If they differ, it MUST leave no commit and no staged change.
+
+#### Scenario: Unsafe input
+- **WHEN** the operator records an edit and the change folder has a link
+- **THEN** nothing is recorded and the result names the file
+
+#### Scenario: Git would change the bytes
+- **WHEN** a document has CRLF line ends and the attributes of the project make Git store LF
+- **THEN** the record is refused before a commit, the index is as before, and the result names the file and the attribute
+
 ### Requirement: Approval view
 
-The local approval MUST show each changed file of the specification as text. Each typed decision MUST print a control character in a visible escaped form.
+The local approval MUST show each changed file of the specification as text, also when a Git attribute marks the file as binary. It MUST refuse a view that is not complete.
+Each typed decision MUST print a control character in a visible escaped form.
 
 #### Scenario: Escape character in the request
 - **WHEN** the request contains an escape character
 - **THEN** the approval prints it as a visible code and does not send it to the terminal
+
+#### Scenario: Attribute that hides text
+- **WHEN** the `.gitattributes` file of the project marks Markdown files as `-diff` or `binary`
+- **THEN** the approval shows each line of each changed document
+
+#### Scenario: View too large
+- **WHEN** the changes are larger than the limit of the approval view
+- **THEN** the approval is refused, names the limit and shows no confirmation prompt
 
 ### Requirement: Checks have no effect
 

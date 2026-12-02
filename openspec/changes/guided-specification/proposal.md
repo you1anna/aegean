@@ -29,7 +29,8 @@ human reads, not the detail that the machine roles need.
 4. **Questions before the draft.** If the scope is not clear, the Scout asks up to five questions before it drafts.
    Each question has options and one recommendation. A terminal command makes the call and records the questions.
    The operator answers in the terminal, and later also in the page of the specification editor; both use one answer function.
-   The draft waits until each question has an answer or the operator skips them. This uses one more model call.
+   The draft waits until each question has an answer or the operator skips them. Then `resume` seals the answers in one private file that does not change after that.
+   This uses one more model call.
 5. **Answers at the review.** The guide shows each open question with the Scout recommendation. The operator accepts
    it or gives another answer. If an answer changes the scope, the guide offers one redraft with the answers.
 
@@ -42,7 +43,8 @@ human reads, not the detail that the machine roles need.
 
 ## Impact
 
-- Source: `src/domain/scout.ts`, `src/domain/guide.ts`, `src/application/guide.ts`, the run stages, the run events and tests.
+- Source: `src/domain/scout.ts`, `src/domain/guide.ts`, `src/application/guide.ts`, the run stages, the identity of a model call in the budget adapter, and tests.
+- Ledger: no new field and no new event. The state of the questions and the seal stay in the run directory.
 - Policy: the Scout context changes, so the policy version changes from `0.8.0` to `0.9.0`.
   A run from policy `0.8.0` can then only be cancelled. Each host needs a new installation and `aegean qualify`.
 - Model calls: a run with clarification uses one more Scout call. A redraft uses one more Scout call.

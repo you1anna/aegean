@@ -38,7 +38,7 @@ The operator MUST be able to skip the questions; a skip MUST make no model call.
 
 #### Scenario: Clear request
 - **WHEN** the clarify call returns no questions
-- **THEN** the guide continues to the draft without a question
+- **THEN** the guide continues to the draft without a question, and `aegean resume` seals an empty set of answers
 
 #### Scenario: Retry after the question call
 - **WHEN** the question call completed and the command stopped before it recorded the questions
@@ -58,9 +58,9 @@ The operator MUST be able to skip the questions; a skip MUST make no model call.
 
 ### Requirement: Answers bound to the draft
 
-The run MUST record whether the questions are pending, answered or skipped. The system MUST NOT start the draft call while a question has no answer.
-The answers MUST be recorded before the draft call, without a change to the request. A partial answer MUST NOT write the ledger.
-The draft input and both approval modes MUST bind the questions and the answers.
+The run MUST keep the state of the questions in its own directory, with no new ledger field. The system MUST NOT start the draft call while a question has no answer.
+Before the draft call, the system MUST seal the answers or the skip once for each run, without a change to the request. A partial answer MUST NOT write the ledger.
+An answer MUST NOT change after the seal. The draft input, the identity of the draft call and both approval modes MUST bind the seal.
 
 #### Scenario: Pending questions
 - **WHEN** a question has no answer and the operator runs `aegean resume`
@@ -68,23 +68,43 @@ The draft input and both approval modes MUST bind the questions and the answers.
 
 #### Scenario: Complete answers
 - **WHEN** each question has an answer and the operator runs `aegean resume`
-- **THEN** the run records the digest of the answers once, and the draft starts
+- **THEN** the run seals the answers once, and the draft starts
+
+#### Scenario: Skip
+- **WHEN** the operator skips the questions
+- **THEN** `aegean resume` seals the skip before the draft, and no question call occurs
 
 #### Scenario: Interrupted answers
 - **WHEN** the session stops after the clarify call and before the last answer
 - **THEN** a later `aegean guide` shows the questions and the saved answers without a new model call
 
+#### Scenario: Answer after the seal
+- **WHEN** the answers are sealed and the operator saves an answer
+- **THEN** the answer function refuses it, and the seal does not change
+
+#### Scenario: Retry after the draft call
+- **WHEN** the draft call completed and the command stopped before it recorded the draft
+- **THEN** a retry uses the same seal and the saved result, and no new model call occurs
+
+#### Scenario: Changed seal before a retry
+- **WHEN** the seal file changed after the draft call and before the retry
+- **THEN** the retry is refused, and the saved result is not used
+
 #### Scenario: Request stays bound
 - **WHEN** the operator answers the questions of an authorised pilot run
 - **THEN** the request keeps its digest and the authorisation stays valid
 
-#### Scenario: Changed answers after the draft
-- **WHEN** the answer file changes after the draft
-- **THEN** the approval is refused in each approval mode, because the draft is stale
+#### Scenario: Changed seal after the draft
+- **WHEN** the seal file changes after the draft
+- **THEN** the approval is refused in each approval mode
 
 #### Scenario: Private answers
 - **WHEN** the project uses `github-comments`
-- **THEN** the pull request contains no answer text, and the guide shows the bound answers in the terminal
+- **THEN** the pull request contains no answer text and no digest of the answers, and the guide shows the sealed answers in the terminal
+
+#### Scenario: Ledger fields
+- **WHEN** a run uses the questions
+- **THEN** the ledger record of the run has the same fields as a run from before this change
 
 #### Scenario: Expiry before the draft
 - **WHEN** the pilot authorisation expires after the questions and before the draft

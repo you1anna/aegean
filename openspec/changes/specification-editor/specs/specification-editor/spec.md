@@ -85,7 +85,7 @@ The page MUST save a change not later than two seconds after the operator stops 
 ### Requirement: No lost edit
 
 Each save MUST name the version that it started from. If the document on disk differs, the system MUST refuse the save and change nothing.
-The page MUST keep both versions and let the operator compare them and select one. A completed save MUST stay after a process stop or a power loss.
+The page MUST keep both versions and let the operator compare them and select one. A completed save MUST stay after a process stop.
 
 #### Scenario: Edit in another program
 - **WHEN** another program changes the document and the operator then types in the page
@@ -100,10 +100,19 @@ The page MUST keep both versions and let the operator compare them and select on
 - **THEN** the document has the complete old text or the complete new text, and the specification folder has no other file
 - **AND** the next save removes the staging file of the stopped save
 
+#### Scenario: Failed file sync
+- **WHEN** the sync of the staging file fails before the rename
+- **THEN** the save fails and the document keeps the old text
+
+#### Scenario: Failed folder sync
+- **WHEN** the sync of the folder fails after the rename
+- **THEN** the document has the new text, and the page shows the save as complete with a warning
+
 ### Requirement: Closed for edits
 
-The system MUST refuse a save when another command holds the run lock, or when the run left the state in which the page opened it.
-A save MUST hold the run lock only for its check and its write. The system MUST NOT hold a lock while the operator edits.
+The system MUST refuse a save when another command holds the run lock, or when another command took the run lock after the page opened.
+A save MUST hold the run lock only for its check and its write, and MUST NOT read the ledger. The system MUST NOT hold a lock while the operator edits.
+A command MUST NOT remove the lock of another process, except `aegean recover` after it checks that the process stopped.
 
 #### Scenario: Approved in another terminal
 - **WHEN** the specification is approved in another terminal, in either approval mode, and the operator then types in the page
@@ -112,10 +121,15 @@ A save MUST hold the run lock only for its check and its write. The system MUST 
 #### Scenario: Other command
 - **WHEN** the page is open and the operator runs `aegean resume` in another terminal
 - **THEN** the command gets the run lock after at most one save, and it never waits for the operator
+- **AND** the page refuses each later save and tells the operator to open it again
+
+#### Scenario: Command during the open
+- **WHEN** another command takes the run lock while `aegean edit` reads the ledger
+- **THEN** the page does not open for edits, and the command names the reason
 
 #### Scenario: Stopped editor
-- **WHEN** the editor process stops while it holds the run lock
-- **THEN** the next command removes that lock, because its process no longer runs
+- **WHEN** the editor process stops in another way than Ctrl-C or a stop signal while it holds the run lock
+- **THEN** the next command waits two seconds, refuses and names `aegean recover`, and `aegean recover` removes the lock only after it checks that the process stopped
 
 ### Requirement: Checks, comparison and restore
 
@@ -154,11 +168,19 @@ It MUST offer only the reads, saves, checks, comparisons and results in this spe
 
 #### Scenario: Start code
 - **WHEN** the command opens the page
-- **THEN** no process argument and no printed line contain the start code, unless the operator asks for an address
+- **THEN** no process argument and no printed line contain the start code
+
+#### Scenario: Address on the clipboard
+- **WHEN** the browser does not open and the operator presses `a`
+- **THEN** the address with a new start code goes to the clipboard, the terminal prints no code, and the code works once and for 60 seconds
 
 #### Scenario: Linked folder
-- **WHEN** a folder between the run directory and a document, the request or the answer file is a link
-- **THEN** the read or the save is refused, and no file outside the run changes
+- **WHEN** a folder between the run directory and a document or the answer file, or between the private request folder and the request, is a link
+- **THEN** the read or the save is refused, and no file outside that root changes
+
+#### Scenario: Replaced folder
+- **WHEN** a folder of the path is replaced after the adapter checked it and before the rename
+- **THEN** the save is refused, the staging file is removed and the document is unchanged
 
 #### Scenario: Another request
 - **WHEN** a request names an unknown document, an unknown route or a body above the limit
@@ -207,8 +229,8 @@ an option, the operator's own text, or a decision for the Scout. It MUST NOT cha
 - **WHEN** the operator stops and later opens the run again before the draft
 - **THEN** the page shows the questions and the saved answers, and no model call occurs
 
-#### Scenario: Draft exists
-- **WHEN** the specification is drafted in another terminal and the operator then changes an answer
+#### Scenario: Sealed answers
+- **WHEN** `aegean resume` sealed the answers in another terminal and the operator then changes an answer
 - **THEN** the change is refused
 
 ### Requirement: Request document

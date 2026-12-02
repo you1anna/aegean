@@ -53,6 +53,9 @@ An independent review of commit `a64279a` found these faults in the prototype. T
 | A file with NUL or a control character gives no fault. | Design decision 1 |
 | A stop before the rename leaves a staging file that the next save does not remove. | Design decision 6 |
 
+A second review, of commit `80d71e5`, found faults in the plan. The [design](../../openspec/changes/specification-editor/design.md#review-of-2-december-2026) lists them.
+That review did not test the prototype again.
+
 ## Comparison and live calls
 
 The [lab](lab) folder has its own packages. `npm ci --ignore-scripts` installs them there.

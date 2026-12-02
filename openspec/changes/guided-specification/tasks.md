@@ -29,13 +29,17 @@ The page of the specification editor shows the questions later, in its task grou
 
 - [ ] 3.1 Add the clarify prompt and its output schema in `src/domain/scout.ts`. Start from the corrected prompt of the prototype. Test valid, empty, too many and malformed outputs.
 - [ ] 3.2 Add `aegean clarify` after `prepare` and the authorisation, through the existing admission control and role adapter, with its own role name and a reader for `structured_output`.
-  Record the `pending` event with the digest of the questions. Test that a refused admission makes no process start, that the effect key differs from the key of the draft,
-  and that a retry after a completed call makes no new call.
-- [ ] 3.3 Add the answer function: it writes `clarifications.md` atomically under the run lock, and it writes no ledger event. Ask the questions in the terminal with `select`.
-  Make `resume` record the `answered` event when each question has an answer, and refuse to draft before.
-  Test an interruption after the call and after each answer, partial answers with no ledger write, and that the request digest does not change.
-- [ ] 3.4 Bind the question and answer digests to the draft event and to both approval modes, and show the bound answers in the terminal only.
-  Test a changed answer file in each approval mode, and that the pull request has no answer text.
+  Save the questions as the result of the call; the questions are then pending, with no ledger event. Test that a refused admission makes no process start,
+  that the effect key differs from the key of the draft, and that a retry after a completed call makes no new call.
+- [ ] 3.3 Add the answer function: it writes `clarifications.md` atomically under the run lock only (`executionLock`, not the decision wrapper), writes no ledger and refuses each change after the seal.
+  Ask the questions in the terminal with `select`. Make `resume` seal the answers, no questions or the skip once, with exclusive creation and a sync,
+  and draft with no ledger event between the seal and the call. Refuse to draft before.
+  Test an interruption after the call, after each answer and after the seal, partial answers with no ledger write, an answer after the seal, and that the request digest does not change.
+- [ ] 3.4 Bind the seal. The draft prompt takes the answers from the seal only. The identity of the draft call records the seal digest, and the replay compares it; keep the present rule for the context digest.
+  Put the seal digest in the local approval artifact, and check it before `resume` accepts a comment. Show the sealed answers in the terminal only.
+  Add a guard test that the run fields of the ledger schema do not change.
+  Test with the real budget adapter: a stop after the model result and before the `draft` event (the retry uses the saved result), and a changed seal before the retry (refused).
+  Test a changed seal in each approval mode, an uncertain acknowledgement of the `draft` event, zero questions, a skip, and that the pull request has no answer text and no answer digest.
 - [ ] 3.5 Let the operator skip the questions, and warn when the operator skips them and gives no test of success. Test that a skip makes no model call, and the warning.
 - [ ] 3.6 Change the minimum model calls in the guide limits from 4 to 5. Test the limits questions.
 - [ ] 3.7 Test a pilot expiry between the questions and the draft: no draft call starts, and the run can only be cancelled.

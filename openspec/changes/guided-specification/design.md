@@ -10,6 +10,10 @@ The guide already reads the review notes, lists the open questions and lets the 
 The `draft` event already accepts a new draft in the `spec-drafted` state, and it clears later evidence.
 So a redraft needs no new run state.
 
+The ledger stores each run with a strict list of fields, and it stores the events of a run only as IDs.
+A release that adds a run field makes the shared ledger unreadable to each older release, also after `aegean rollback`.
+So this change keeps the state of the questions in the run directory, as the pilot authorisation is kept.
+
 ## Decisions
 
 ### 1. Two readers, two forms
@@ -57,27 +61,37 @@ The call uses the same model, effort, restrictions and context as the draft. Cla
 The output is JSON: `questions`, with 0 to 5 entries. Each entry has a question, a reason, 2 to 4 options and the recommended option.
 The Claude CLI gets the JSON schema and returns the value in `structured_output`. The present reader reads `result` only, so the role needs a reader for that field.
 
-**State.** The run records the state of the questions as events: `pending` with the digest of the questions, `answered` with the digest of the answers, or `skipped`.
+**State.** The state of the questions is in the run directory. The ledger gets no new field and no new event.
 
-- If there are no questions, the state is `answered` with no answers, and the guide continues to the draft.
-- `resume` records `answered` with the digest of the answer file when each question has an answer, and then drafts.
-  While a question has no answer, it does not draft. It names the questions and the ways to answer or skip them.
+- The questions are pending when the saved result of the question call exists and the seal does not.
+- While a question has no answer, `resume` does not draft. It names the questions and the ways to answer or skip them.
 - The operator can skip the questions. Then no model call occurs.
 
 **Two calls, two identities.** The question call has its own role name, so its effect key differs from the key of the draft.
 Today the key is the role, the repair count and the event count, and an existing key gives back its saved result. A shared key would give the draft the saved questions.
 A retry after a completed question call reads the saved result and makes no new call.
 
-**Answers.** One answer function writes `clarifications.md` in the run directory, atomically and under the run lock. It writes no ledger event,
-because a ledger write needs the network; so a partial save costs no ledger write.
+**Answers.** One answer function writes `clarifications.md` in the run directory, atomically. It takes only the run lock (`executionLock`).
+It does not use the wrapper of the typed decisions, which reads the ledger and can write it for a repository permit. So a partial save needs no network and writes no ledger.
+The function refuses each change after the seal exists.
 The guide asks the questions with `select` in the terminal, with the recommended options first. The operator can write another answer or select "Let the Scout decide".
 Later, the page of the [specification editor](../specification-editor/design.md#9-the-question-step) calls the same function.
-The request does not change, because `prepare` and the authorisation bind it. The draft input is the request, then the answers.
+The request does not change, because `prepare` and the authorisation bind it. The draft input is the request, then the sealed answers.
 
-**Binding.** The draft event records the digests of the questions and the answers. The local approval binds them in its artifact.
-In comment mode, the comment binds the specification, and `resume` accepts the comment only if the answer file still has the recorded digest.
-The guide and `approve` show the bound answers in the terminal. The pull request never contains them, because the answers are private.
-A changed answer file after the draft makes the draft stale, and the approval is refused.
+**Seal.** `resume` seals the answers when each question has an answer, when there are no questions, or when the operator skipped them.
+It writes `clarifications.sealed.json` once: the questions, the answers or the skip, and their digest. It creates the file only if it does not exist, syncs it and then drafts.
+A run has at most one seal. No ledger event falls between the seal and the draft call, so a retry keeps the key of the draft.
+
+**Binding.**
+
+- The draft prompt takes the answers from the seal only.
+- The identity of the draft call records the digest of the seal. Today a replay of a completed call keeps the original context digest, so it accepts a changed prompt.
+  In the review of 2 December, a second call of the same key with other answers gave the saved result of the first call. The replay compares the seal digest and refuses another seal.
+  The rule for the context digest stays.
+- The local approval artifact holds the digest of the seal. The artifact is a local file, so this is no ledger change.
+- In comment mode, a run has one seal, so each revision of the run comes from the answers of that seal. `resume` accepts a comment only if the seal still has the digest in the identity of the draft call.
+- The guide and `approve` show the sealed answers in the terminal. The pull request contains no answer text and no digest of the answers: an answer is often one of a few options, so a digest could show it.
+- A changed seal file makes the approval fail in each mode.
 
 Admission control counts the call like any other role call. The minimum model calls in the guide limits change from 4 to 5.
 If the pilot authorisation expires between the questions and the draft, no draft call starts, and the run can only be cancelled, as today.
@@ -109,12 +123,12 @@ The operator accepted this risk on 26 November 2026, on the condition that the p
 | Area | Plan |
 | --- | --- |
 | Capacity | One extra Scout call for clarification and at most one for a redraft. Admission control limits both. Each call records its tokens. |
-| Concurrency | One answer function writes the answers, and only under the existing run lock. The guide and the page of the specification editor use it. A second writer on the same run is refused, as today. |
-| Data integrity | The question call and the draft have different effect keys. The draft event and both approval modes bind the question and answer digests. A changed answer file makes the draft stale. |
+| Concurrency | One answer function writes the answers, only under the run lock, and never after the seal. The guide and the page of the specification editor use it. A second writer on the same run is refused, as today, and a command that takes the run lock closes the page for edits. |
+| Data integrity | The question call and the draft have different effect keys. One seal for each run: the identity of the draft call, the local approval artifact and the comment acceptance check its digest. A guard test keeps the run fields of the ledger unchanged. |
 | Code quality | Prompt text and parsers stay in `src/domain/scout.ts`. The summary uses the heading parser of the specification checks. Guide steps stay in `src/application/guide.ts`. Effects stay in commands. |
-| Verification | Unit tests for the parsers and the page. Guide tests with a scripted UI. Interruption tests for each new write, a retry after a completed question call, partial answers, changed answers in each approval mode and an expiry before the draft. One live pilot run. |
+| Verification | Unit tests for the parsers and the page. Guide tests with a scripted UI. Interruption tests for each new write, a retry after a completed question call, partial answers, an answer after the seal, a changed seal in each approval mode and an expiry before the draft. With the real budget adapter: a retry after the draft call, and a changed seal before that retry. Zero questions and a skip. One live pilot run. |
 | Observability | Each pilot note records the question count, the answers that differ from the recommendation, the redraft count, the page size and the review time. |
-| Recovery | An interrupted clarification keeps the questions; `resume` shows them again without a new call. An expired run can only be cancelled, as today. |
+| Recovery | An interrupted clarification keeps the questions; `resume` shows them again without a new call. A retry after the draft call uses the same seal and the saved result. An expired run can only be cancelled, as today. |
 
 ## Measures of success
 
