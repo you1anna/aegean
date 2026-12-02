@@ -45,6 +45,7 @@ human reads, not the detail that the machine roles need.
 
 - Source: `src/domain/scout.ts`, `src/domain/guide.ts`, `src/application/guide.ts`, the run stages, the identity of a model call in the budget adapter, and tests.
 - Ledger: no new field and no new event. The state of the questions and the seal stay in the run directory.
+  The call identity in the budget file of the run gets the seal digest. That file is bound to the policy of its run.
 - Policy: the Scout context changes, so the policy version changes from `0.8.0` to `0.9.0`.
   A run from policy `0.8.0` can then only be cancelled. Each host needs a new installation and `aegean qualify`.
 - Model calls: a run with clarification uses one more Scout call. A redraft uses one more Scout call.

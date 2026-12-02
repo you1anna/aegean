@@ -54,7 +54,7 @@ An independent review of commit `a64279a` found these faults in the prototype. T
 | A stop before the rename leaves a staging file that the next save does not remove. | Design decision 6 |
 
 A second review, of commit `80d71e5`, found faults in the plan. The [design](../../openspec/changes/specification-editor/design.md#review-of-2-december-2026) lists them.
-That review did not test the prototype again.
+A [third review](../../openspec/changes/specification-editor/design.md#third-review-2-december-2026), of commit `c7aa527`, found more. Neither review tested the prototype again.
 
 ## Comparison and live calls
 

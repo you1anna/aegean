@@ -6,8 +6,9 @@ See [Why](proposal.md#why) for the evidence. These facts shape the design:
 
 - The documents are files in the run worktree. `aegean resume` records an edit as a commit, and the approval refuses an unrecorded edit.
 - No lock or permit spans a human wait. The approval checks the exact revision before and after the typed confirmation.
-- Each command that changes a run on this host holds the run lock, a folder in the run directory. Each write to the ledger record of a run happens under that lock. A ledger read clones the control branch from GitHub.
-- The record step commits the folder before it compares the commit with the files. It reads Git output through a UTF-8 decoder, so an invalid byte gives another digest, and the run record does not get the commit.
+- Each command that changes a run on this host holds the run lock, a folder in the run directory. Each change to an existing ledger record of a run happens under that lock; `prepare` creates the record without it. A ledger read clones the control branch from GitHub.
+- The record step stages the folder twice: with `git add --force`, and then with `git add -A` in `saveCandidate`, which reads the worktree again. It commits before it compares the commit with the files.
+  It reads Git output through a UTF-8 decoder, so an invalid byte gives another digest, and the run record does not get the commit. The first draft commits in the same way, before any check.
 - After the approval, each resume compares the specification folder with the approved digest. A later edit stops the run before a model reads it.
 - The test Auditor gets only the contract. The Builder prompt gets five documents and not the review notes.
 - The contract defines exact output text, so an editor must not rewrite text.
@@ -27,20 +28,20 @@ See [Why](proposal.md#why) for the evidence. These facts shape the design:
 | Stage that refuses | Rule | Owner after this change |
 | --- | --- | --- |
 | Test stage | 1 to 100 requirement headings. Each line that the test stage or OpenSpec can read as a requirement heading is exactly `### Requirement: name`, outside a code block, with no closing `#` sequence and a name of 200 characters or fewer | One heading parser in the domain. `publicRequirements` uses it |
-| Each stage | The change folder holds only the six documents, at their fixed paths. The archive applies each `spec.md` under `specs/` at any depth, and the stages read only the six documents | The fault function |
+| Each stage | The change folder holds only the six documents, at their fixed paths. The archive applies each `spec.md` under `specs/` at any depth, and the stages read only the six documents | The fault function. The record function refuses another file |
 | Test Auditor call | Complete prompt of 60,000 bytes or less | `testAuditorPrompt` |
 | First Builder call | Prompt, required source files and margin of 60,000 bytes or less | `builderPrefix`, `sourceContext` |
 | Verifier | Valid `allowed-paths.txt` | `parseAllowedPaths` |
 | Archive | `openspec archive RUN --yes --json` exits with success and a valid result on a private copy | The pinned CLI, telemetry off |
 | Each stage and the approval view | Each file of the change is a regular UTF-8 file of 200,000 bytes or less, without NUL or another control character except tab, line feed and carriage return | `readBoundedEvidenceFile` and the fault function |
-| Record | Git stores the bytes of each file unchanged: no attribute converts the line ends, an `ident` keyword or the encoding | The record step, with `git hash-object` with and without `--no-filters` |
+| Record | Git stores the bytes of each file unchanged: no attribute converts the line ends, an `ident` keyword or the encoding | The record function, with `git hash-object` on the checked bytes, with and without `--no-filters` |
 
 A pure domain function takes the bytes or the read error of each file, the result of the Git byte check, the sizes and the CLI report. `resume`, `status`, `approve` and the editor use it.
 In a project with `* text=auto`, Git stored a file with CRLF line ends as 20 bytes, and the file had 22. Today the record step then commits and refuses, as for an invalid byte.
-The byte check makes one worktree check and two `git hash-object --stdin-paths` calls, with and without `--no-filters`, for each check. Task 1.3 records its time.
+The byte check gives Git the bytes that the checks read, on standard input: once with `--no-filters`, and once with `--path`, which applies the attributes of the project. It reads no file again. Task 1.3 records its time.
 
-The record step stages the change folder with `git add --force`, so it also stages a file that `.gitignore` names. So a `.DS_Store` file from Finder, or the swap file of an outside editor, is a fault.
-Its correction tells the operator to delete the file. `status` and the page show it before Finish.
+A `.DS_Store` file from Finder and the swap file of an outside editor are files other than the six documents, so they are faults. The record function refuses it before a commit.
+A later deletion is not sufficient: after a push, the history of the branch keeps each committed file. The correction tells the operator to delete the file. `status` and the page show it before Finish.
 
 **Headings.** OpenSpec 2.0.0 reads `/^###\s*Requirement:\s*(.+)\s*$/i`, so it accepts any letter case and any number of spaces.
 It skips a heading in a fenced code block. `publicRequirements` reads only `### Requirement: ` with one space, and it reads fenced lines too.
@@ -57,18 +58,32 @@ Strict mode is too strong: it refuses all five real drafts, three of them for wa
 The archive refused two real drafts and four synthetic cases, and it accepted three real drafts.
 With one heading at level 3 and one at level 2, the archive accepts the change, and the test stage and the archive omit the second requirement.
 
-**Private copy.** A trace of the file calls of the pinned CLI on a synthetic change showed what the archive reads: `openspec/config.yaml`, a project schema in `openspec/schemas/` if one exists,
-the change folder, the main specification of each capability in the change, and the name of the archive target. It read no archived change, no other open change and no other capability.
-The archive passed on a copy with only these files, with an empty home folder.
-So the copy holds the six blobs of the change folder at the checked commit and, from the base commit, `openspec/config.yaml` (or `config.yml`), `openspec/schemas/` and `openspec/specs/contract/spec.md`.
-It holds no other base file, so a large unrelated file in the base cannot stop the check.
+**Private copy.** Traces of the file calls of the pinned CLI on synthetic changes showed what the archive reads: one configuration file, the `schema.yaml` file of the selected schema if the project has one,
+the change folder, the main specification of each capability in the change, and the folders and the lock file of the archive.
+It read no archived change, no other open change, no other capability, no schema template and no other schema. The archive passed on a copy with only these files, with an empty home folder.
+So the copy holds the six blobs of the change folder at the checked commit and, from the base commit, these files only:
+
+- the configuration file that the CLI reads: `openspec/config.yaml`, or `openspec/config.yml` if the first one does not exist;
+- `openspec/schemas/NAME/schema.yaml` for the schema that the configuration selects (`spec-driven` if it selects none), if the base has this file;
+- `openspec/specs/contract/spec.md`.
+
+So a large unrelated file in the base cannot stop the check. An unused schema file of 2,000,001 bytes did not change the result of the real archive, and the copy does not hold it.
 Limits: 200,000 bytes for a file of the change, 2,000,000 bytes for a base file (the limit of `committedSpecDigest`), and 256 files and 4,000,000 bytes in total.
 Each blob must have mode 100644 or 100755. A link, a submodule or another type is a fault, and the CLI does not start. The pinned CLI follows links and creates them in its archive code.
 The copy reads each blob as bytes. It uses the path rules of the Builder snapshot: two paths that differ only in letter case or Unicode form are a fault, and each file is created only if it does not exist.
 A macOS volume usually treats such paths as one file.
-The CLI runs with telemetry off and an empty home folder, so no OpenSpec configuration of the host applies. If the project declares an OpenSpec store, the check is unavailable.
-The copy has no archive folder. A run ID is unique, so the archive target cannot exist; the real archive keeps its own refusal.
 The base commit is reviewed and frozen, so candidate files cannot select the configuration. The worktree does not change.
+
+**Archive paths.** The real archive refused three bases that the copy accepted: a regular file at `openspec/changes/archive` (`ENOTDIR`), a link there (`archive_path_outside_root`),
+and a file `openspec/changes/archive/.openspec-archive.lock` (`archive_target_exists`). So the check reads the type of each base entry on these paths with `git ls-tree`, without the content.
+Each folder above a file of the copy must be absent or a folder (mode 040000) in the base. The same rule applies to each folder that the archive creates: `openspec/changes/archive` and `openspec/specs/contract`.
+The lock file must be absent. Otherwise the check gives a fault of the archive stage with the path, and the CLI does not start. The run ID is new, so the base cannot hold the archive target.
+
+**Store.** A store declaration in the configuration does not change the result. The pinned CLI ignores the declaration in a root that has a `changes` or `specs` folder, and it writes the warning `root_pointer_ignored` to standard error.
+Each project of a run has such a root, because the change folder is in it, so the real archive also ignores the declaration.
+Three cases gave the same result as a copy without the declaration: the declaration in `config.yaml`, in `config.yml` alone, and in a base without a `specs` folder.
+The check reads the result from standard output only. It requires `root.source` to be `nearest` and `root.path` to be the private copy, so a CLI that selects another root makes the check unavailable.
+The CLI runs with telemetry off and an empty home folder. The archive stage runs with the home folder of the host, so an OpenSpec configuration of the host user can give another result (Risks).
 The CLI must exit with success and give a valid result. A crash, a timeout or output that the check cannot read makes the check unavailable.
 
 **Two inputs.** The approval checks the recorded commit. `status` and the page check a working snapshot: the files of the change folder on disk, read once as bytes through the confined file adapter.
@@ -85,11 +100,29 @@ The Scout gate does not change. It keeps a draft with a heading fault, because t
 
 | Step | Rule |
 | --- | --- |
-| Record, `resume` at `spec-drafted` | Before it stages a file, it refuses unsafe input: a path outside the change folder, a link, a file that is not regular, or a file whose bytes Git would change. After `git add`, it compares the staged blobs with the files byte for byte, before the commit. If they differ, it restores the index and refuses, so Git gets no commit that the run record does not get. Each digest reads Git output as bytes. It records content faults and reports them. This includes invalid allowed paths, which `resume` refuses today; that refusal then stays only at the approval, where `buildSpecArtifact` already makes it. |
+| Record, `resume` at `requested` and at `spec-drafted` | The record function below records the first draft and each edit. It refuses unsafe input before a commit, and it commits only the bytes that it checked. It records content faults and reports them. This includes invalid allowed paths, which `resume` refuses today; that refusal then stays only at the approval, where `buildSpecArtifact` already makes it. |
 | Local approval | `approve` checks the recorded commit before the prompt. After the typed confirmation, it proves that the artifact did not change, as today. |
 | Comment approval | `resume` checks the recorded commit before it pushes the specification and reads an approval comment. With a fault, it pushes nothing and reads no comment. |
 | After the approval | No check. `buildSpecArtifact` runs at each later resume and at publication, so the checks stay out of it. An unavailable CLI cannot stop an approved run. |
 | Pilot expiry | `approve` refuses an expired pilot authorisation before the prompt and after it. In comment mode, `resume` checks the deadline again directly before it records the approval, because the push, the pull request calls and the comment lookup take time. The guide already offers only Cancel and Stop. |
+
+**The record function.** `draftSpecification` and `reviewSpecification` both call it under the run lock. It replaces `git add` and `saveCandidate` in both. Its steps:
+
+1. The confined reader (task 1.6) lists the change folder and reads each document once. A path other than the six documents and their two folders is refused with its path, before a Git call. The present refusal of a change outside the change folder stays.
+2. For each document, `git hash-object -w --no-filters --stdin` writes the blob from the checked bytes, and `git hash-object --stdin --path=PATH` gives the ID that the attributes of the project would give. If the two IDs differ, the record refuses and names the file and the attribute.
+3. A private index file in the run directory gets the tree of HEAD (`git read-tree`). Then `git update-index` adds the blob of each document with the mode of its file, and removes a missing document.
+   `git write-tree` makes the tree, and the private index is deleted. `candidateGit` gets an option for this file; the inherited environment still cannot set `GIT_INDEX_FILE`.
+4. `git diff-tree` between HEAD and the new tree must name only paths of the six documents.
+5. If the new tree is the tree of HEAD, the record uses HEAD. This is the case of a retry after a lost ledger write. Else `git commit-tree` makes the commit, and `git update-ref HEAD NEW OLD` moves the branch only if HEAD did not move.
+6. `git reset -q -- PATHS` makes the index of the worktree agree with the commit for the six paths. Another staged change stays, and `status` still shows it.
+7. The ledger digest comes from the checked bytes, with the entry format of `treeDigest`. The record writes the ledger event only if the digest or the commit differs from the run record.
+
+So the commit holds exactly the checked bytes. If an outside editor writes during the record, the commit keeps the checked text, and `status` shows the edit as not recorded.
+A refusal leaves no commit, no change to the branch and no change to the index of the worktree. A synthetic test showed each of these Git steps. It also showed a retry that reuses HEAD, and a staged change of another file that stays out of the commit.
+In a small synthetic repository, the Git steps took 187 to 191 ms after the first run, which took 378 ms (five runs, Git alone). Each `candidateGit` call also checks the worktree first, so the real time is higher. Task 1.3 measures it.
+
+The draft writer writes LF line ends, so a line-end attribute such as `* text=auto` cannot stop a first draft. Another attribute, such as `ident` or `working-tree-encoding`, can.
+A retry of the draft then writes the same bytes from the saved model result, so the run can only be cancelled. `resume` names the file and the attribute.
 
 ### 2. CodeMirror 6 for each complete document
 
@@ -153,11 +186,14 @@ The command needs no verifier VM, no subscription login and no model. It reserve
 | Load | One session, 8 connections, 10 seconds for a request, 500,000 bytes for a body |
 
 A same-origin read without an `Origin` header is accepted, because a browser does not always send one; it still needs the session key.
+The reads of the file adapter come first, in task group 1 (task 1.6), because `status` and the record read working files. Task group 2 adds the saves and the root of the request folder.
 A process of the same account can already edit the files. The page gives it no approval, command or model call. A browser extension can read the page.
 Node has no rename relative to an open folder, so a short window stays between the folder check and the rename. Only a process of the same account can use it.
 The terminal approval prints the complete change and does not depend on the page. It escapes control characters.
-For the specification approval it calls `git diff --text`, so a Git attribute such as `*.md -diff` cannot show a document as a binary file. A test showed that the present call hides two sentences.
-It refuses a view that still names a binary file. The views of `revise` and `publish` do not change, because a candidate can contain real binary files.
+For the specification approval it calls `git diff --text` for the change folder only. So a Git attribute such as `*.md -diff` cannot show a document as a binary file. A test showed that the present call hides two sentences.
+Each other path gets the ordinary `git diff`. A contract revision sets the recorded commit to the candidate head (`buildRevisionArtifact`). So this view can also show implementation files, and a real binary file stays one line.
+Each typed decision reads the patch as bytes and does not trim it. The present helper removes the spaces at the end of its output. Two spaces at the end of a Markdown line are a line break.
+The views of `revise` and `publish` keep the ordinary `git diff`, because a candidate can contain real binary files.
 Basis: GitHub guidance on [localhost](https://github.blog/security/application-security/localhost-dangers-cors-and-dns-rebinding/)
 and [DNS rebinding](https://github.blog/security/application-security/dns-rebinding-attacks-explained-the-lookup-is-coming-from-inside-the-house/).
 
@@ -169,31 +205,39 @@ A save holds the run lock only for its check and its write, a few milliseconds. 
 
 1. When the session opens, the command takes the run lock as the editor, writes the lease with a random session ID and releases the lock.
 2. It reads the ledger: the state, the owner, the generation and the pilot authorisation of the run.
-3. It takes the lock again. If the lease is gone, another command ran during the read. The command then stops and tells the operator to open the page again.
-4. Each other command deletes the lease when it takes the run lock, before it reads or writes anything. `executionLock` does this for each lock that is not the editor's, so a new command cannot omit it.
-   `recover` makes its lock folder with its own `mkdir`, so it calls the same function. The budget lock and the host configuration lock do not delete the lease.
+3. It takes the lock again. If the lease is gone or has another session ID, another command or another editor took the lock during the read. The command then stops and tells the operator to open the page again.
+4. Each other command deletes the lease directly after it acquires the run lock, before it reads or writes anything else. `executionLock` does this for each lock that is not the editor's, so a new command cannot omit it.
+   `recover` makes its lock folder with its own `mkdir`. It deletes the lease only after its exclusive claim and its second check of the owner record (see "A stopped editor"). The budget lock and the host configuration lock do not delete the lease.
 
-So while the lease exists, no other command of this host held the run lock after the ledger read. This depends on a rule of the present source: each write to the ledger record of a run happens under the lock of that run.
-The writers are `resume`, the typed decisions, `cancel` and `recover`. `prepare` creates the run before an editor can open it.
+So while the lease has its session ID, no other command of this host held the run lock after the ledger read. This depends on a rule of the present source: each change to an existing ledger record of a run happens under the lock of that run.
+The writers are `resume`, the typed decisions, `cancel` and `recover`. `prepare` creates the record without the lock. On a retry it writes the ledger without the lock only while the local generation of the run is 0.
+The first command that opens the run session sets the generation, and `aegean clarify` does this before a question exists. So `aegean edit` refuses a run with generation 0.
 A guard test lists the call sites that write the ledger record of a run. It fails when a call site is added or moved, so a reviewer must check the lock of that call. It cannot prove the lock itself.
 
 **A save.**
 
 1. The saves of one session wait in a queue, so two requests cannot pass the same check.
 2. The save takes the run lock as the editor. If another command holds the lock, the save is refused, and the page tries again later.
-3. Under the lock, the save checks that the lease has its session ID, that the pilot authorisation has not expired, and that the file on disk has the digest that the page started from.
+3. Under the lock, the save checks that the lease has its session ID and that the pilot authorisation in `pilot.json` has not expired. It also checks that the file on disk has the digest that the page started from.
 4. It writes a staging file in the run directory, syncs it, renames it into the change folder, syncs that folder and releases the lock.
 5. The staging files belong to the editor. Under the lock, a save removes each staging file that an earlier stopped save left.
 
 A save needs no network, no ledger read and no retry. The editor never uses the wrapper of the typed decisions, which reads the ledger and can write it for a repository permit.
 
+**Answers.** The answer function of the guided specification takes the owner kind and the session ID from its caller. A save of an answer from the page takes the lock as the editor and checks its lease, as a save of a document does.
+An answer from the terminal takes the lock as an ordinary command, so it deletes the lease and closes the page for edits.
+
 **Other commands.** An approval deletes the lease when it takes the lock to build its view, so no save follows it. A save before an approval makes the folder differ from the recorded revision, so `approve` refuses, as today.
 The digest check of each later resume stays as a second control.
 `resume` and `approve` wait up to two seconds for a lock of the editor, so a save does not refuse them. They also wait for a lock folder without an owner record, because its owner can still write that record.
 
-**A stopped editor.** The lock folder records the process and the kind of its owner. On Ctrl-C or a stop signal, the editor completes a save in progress and then releases the lock.
+**A stopped editor.** The lock folder records the process ID, the time that the lock started and the kind of its owner. On Ctrl-C or a stop signal, the editor completes a save in progress and then releases the lock.
 If the process stops in another way while it holds the lock, the folder stays. No command removes a lock by itself: two commands that each removed an abandoned lock could each remove the new lock of the other.
-After two seconds the command refuses, as today, and the operator runs `aegean recover --run ID --confirm-stopped`, which checks that the process stopped.
+After two seconds the command refuses, as today. If the lock has an owner record, the message names `aegean recover --run ID --confirm-stopped`, which checks that the process stopped.
+If the lock has no owner record, the message names the process audit in OPERATIONS, because `recover` refuses such a lock.
+
+`recover` checks the owner record before and after its exclusive claim. Today it checks only before the claim, so a second `recover` could act on the new lock of a later command and remove it.
+If the record is missing after the claim, or its process ID or time changed, `recover` removes its claim and refuses.
 
 **Outside editors.** An outside editor does not take the lock. If it writes after the check and before the rename of a save, the save replaces its text.
 The outside editor still has its buffer. The page cannot prevent this, so it is a stated limit.
@@ -238,7 +282,7 @@ The page never starts a model call:
 1. The page saves the idea. The terminal runs `aegean prepare`, which binds the request.
 2. The operator types the pilot authorisation in the terminal, if one is necessary.
 3. The terminal runs `aegean clarify`. The questions are then pending.
-4. `aegean edit` shows the questions and saves the answers to their own file. The request does not change: a changed request would make the authorisation invalid.
+4. `aegean edit` shows the questions and saves the answers to their own file, through the answer function with the owner kind of the editor (decision 6). The request does not change: a changed request would make the authorisation invalid.
 5. The terminal runs `aegean resume`. When each question has an answer, there are no questions, or the operator skipped them, it seals the answers in one file that does not change after that.
    Then it drafts. `aegean edit` then shows the documents.
 
@@ -265,13 +309,13 @@ A pilot needs two typed confirmations in the terminal: the authorisation before 
 
 | Area | Plan |
 | --- | --- |
-| Capacity | One operator, one run, six documents. Limits: 200,000 bytes for a document, one save in flight, a lock of a few milliseconds for each save. One ledger read when the page opens, and none for a save. The archive copy: 256 files and 4,000,000 bytes. Measured typing cost above. Not measured yet: the time of the Git byte check after a save (task 1.3). |
-| Concurrency | A queue for the saves of a session, the run lock for each check and write, and an edit lease that each other command deletes. A guard test fails when a call site that writes the ledger record of a run changes, so a reviewer checks its lock. Tests force the order of two saves, a command during the ledger read of the open, a save during the typed approval, an approval between two saves and `recover` during a session. No lock during human time, and no automatic lock removal. |
-| Data integrity | Exact-text tests for each character class and line ending. A stop at each step of a save leaves the complete old or new text, and the next save removes the staging file. The file and its folder are synced. Git gets no commit unless the staged bytes equal the files, and each digest reads bytes. |
+| Capacity | One operator, one run, six documents. Limits: 200,000 bytes for a document, one save in flight, a lock of a few milliseconds for each save. One ledger read when the page opens, and none for a save. The archive copy: 256 files and 4,000,000 bytes. Measured typing cost above. The Git steps of a record took 187 to 191 ms without the worktree check of `candidateGit`. Not measured yet: the byte check and the record through `candidateGit` (task 1.3). |
+| Concurrency | A queue for the saves of a session, the run lock for each check and write, and an edit lease with a session ID that each other command deletes after it acquires the lock. A guard test fails when a call site that writes the ledger record of a run changes, so a reviewer checks its lock. Tests force the order of two saves, a command or a second editor during the ledger read of the open, a save during the typed approval, an approval between two saves, `recover` during a session and two `recover` commands against a new lock. No lock during human time, and no automatic lock removal. |
+| Data integrity | Exact-text tests for each character class and line ending. A stop at each step of a save leaves the complete old or new text, and the next save removes the staging file. The file and its folder are synced. The record commits only the checked bytes, from a private index, and moves the branch only from the commit that it read. A refusal leaves no commit and no change to the index. Each digest reads bytes, with the entry format of `treeDigest`. |
 | Code quality | One parser for each rule and one file adapter for each read and write. Layer tests cover the new modules. The server has no framework. CodeMirror is the only new dependency, with exact pins. |
 | Verification | Domain, HTTP and guide tests in CI, and a parity test with the pinned OpenSpec CLI. One script drives Chrome on the host through the DevTools protocol, with the WebSocket of Node and no new package. The prototype passes 26 of 26 tests. They do not cover a save in progress, a linked parent folder, read errors in the checks, a file other than the six documents, or the heading forms that only OpenSpec accepts. In one manual run, each of 10 removed controls made a test fail; CI does not repeat that run. Gaps: no browser in CI, because the runner's version changes; Safari by hand; no power-loss test, so the plan claims durability only for a process stop. |
 | Observability | The private log records times and counts. The pilot note records review minutes, faults found and conflicts. |
-| Recovery | Saved text is on disk. `aegean edit` continues; the first draft can be restored; a lock that a stopped editor left needs `aegean recover`, as each other abandoned lock; `aegean rollback` gives the present guide, and the ledger has no new field, so the older release can read it. |
+| Recovery | Saved text is on disk. `aegean edit` continues; the first draft can be restored; a lock that a stopped editor left needs `aegean recover`, as each other abandoned lock, or the process audit if it has no owner record. A retry after a lost ledger write makes no new commit. `aegean rollback` gives the present guide, and the ledger has no new field, so the older release can read it. |
 
 ## Measures of success
 
@@ -292,7 +336,8 @@ One run is not enough evidence to accept the change.
   a heading in a fenced block, a closing `#` sequence, a name of more than 200 characters, a file other than the six documents, invalid UTF-8 (a stage would replace it),
   a control character, a missing review notes file and the 200,000-byte limit.
 - **A stopped editor holds the run lock** → the editor completes a save before it stops on Ctrl-C. After another stop, `aegean recover` removes the lock, as for each other command.
-- **A Git attribute hides text in the view of `revise` or `publish`** → this change forces text only in the specification approval, where each file must be text. A candidate can contain real binary files, so those views need their own change.
+- **A Git attribute hides text in the view of `revise` or `publish`** → this change forces text only for the change folder in the specification approval, where each file must be text. A candidate can contain real binary files, so those views need their own change.
+- **The archive stage uses the home folder of the host** → the check uses an empty one. So an OpenSpec configuration or schema of the host user can give another result. The archive keeps its own refusal. A later change can give the archive stage the environment of the check.
 - **An outside editor writes at the same moment as a save** → the save can replace that text, and the outside editor keeps its buffer (decision 6).
 - **The main branch changes before the merge** → the archive can then differ from the check. The archive keeps its own refusal.
 - **A repair needs more bytes than the check reserved** → the page shows the bytes that remain for the Builder.
@@ -351,3 +396,25 @@ The other seven corrections follow the review:
 
 While it confirmed the first fault, this revision found a related one. With `* text=auto`, Git stores CRLF line ends as LF, so the record step also committed and then refused.
 Decision 1 now refuses such a file before the commit.
+
+## Third review, 2 December 2026
+
+A third review, of commit `c7aa527`, found that seven of the eleven faults were closed only in part. Each finding was confirmed against the source or with the pinned CLI, and this version corrects each one:
+
+| Finding | Correction |
+| --- | --- |
+| `saveCandidate` stages again with `git add -A` after the check, and the first draft commits before any check | One [record function](#where-the-checks-run) for the first draft and each edit commits only the checked bytes, from a private index |
+| A file other than the six documents was a fault only after its commit, so a pushed branch kept its blob | The record function refuses such a file before a commit, also in the first draft |
+| The archive copy passed when the real archive refused a file or a link at the archive path. It held each schema, and task 1.4 omitted `config.yml` | The copy holds the configuration file that the CLI reads and the `schema.yaml` file of the selected schema. The check reads the types of the archive paths |
+| A refused retry of the draft paused the run, and `resume` then admitted a call with a new key | Each draft call must have the seal digest of the earlier draft calls of the run, and both approvals compare it ([guided decision 4](../guided-specification/design.md#4-questions-before-the-draft)) |
+| The open checked only that a lease existed, and the answer function deleted the lease of the page | The open compares the session ID, and the answer function takes the owner kind ([decision 6](#6-a-short-lock-for-each-save)) |
+| `--text` also applied to the implementation files of a contract revision, and the helper trimmed the patch | `--text` for the change folder only, and the view reads bytes without a trim ([decision 5](#5-access)) |
+| The reads of task group 1 had no trusted root | Task 1.6 adds the confined reader before the record and `status` |
+| A second `recover` could remove the new lock of a later command | `recover` checks the owner record again after its claim |
+
+One correction differs from the proposal of the review. The review asked for an explicit check of a store declaration.
+The pinned CLI ignores a declaration in a root that has a `changes` or `specs` folder. Each project of a run has one, so the real archive ignores the declaration too, and three cases gave the same result as without it.
+So the check requires that the CLI used the private copy as its root, and a test with the real CLI keeps this.
+
+This revision found two more faults. A lock file `openspec/changes/archive/.openspec-archive.lock` in the base also makes the archive refuse (`archive_target_exists`), and the copy did not show it.
+The archive stage runs with the home folder of the host, and the check with an empty one; the risks list this. The draft writer now writes LF line ends, so a line-end attribute cannot stop a first draft.

@@ -35,6 +35,19 @@ A fault MUST name the file, the stage and the correction. A fault in one line MU
 #### Scenario: Other file in the change folder
 - **WHEN** the change folder has a file other than the six documents, valid or not, such as a specification file at any depth under `specs/` or a `.gitattributes` file
 - **THEN** the file is a fault, because the archive applies each specification file and the stages read only the six documents
+- **AND** the correction tells the operator to delete the file
+
+#### Scenario: Archive path of the project
+- **WHEN** the base commit has a file or a link at `openspec/changes/archive`, or an archive lock file in that folder
+- **THEN** the check gives a fault of the archive stage that names the path, and the CLI does not start
+
+#### Scenario: Unused schema file
+- **WHEN** a schema folder of the base commit has a file of more than 2,000,000 bytes that the archive does not read
+- **THEN** the check gives the same result as without that file
+
+#### Scenario: Store declaration
+- **WHEN** the configuration file of the base commit declares an OpenSpec store
+- **THEN** the check gives the same result as without the declaration, and it requires that the CLI used the private copy as its root
 
 #### Scenario: Link in the private copy
 - **WHEN** a file of the change folder, or a base file that the private copy needs, is a link, a submodule or a file of another type
@@ -132,21 +145,42 @@ Open questions, needs that are not covered and OpenSpec warnings are warnings.
 
 ### Requirement: Record without a partial commit
 
-The system MUST refuse to record unsafe input: a path outside the change folder, a link, a file that is not regular, or a file whose bytes Git would change when it stores them.
-Before it commits, the system MUST compare the staged bytes with the files. If they differ, it MUST leave no commit and no staged change.
+The system MUST record the first draft and each edit through one record function. It MUST build the commit from the bytes that it checked, and MUST NOT read a file again for the commit.
+Before a commit, it MUST refuse unsafe input: a path outside the change folder, a file other than the six documents, a link, a file that is not regular, or a file whose bytes Git would change.
+A refusal MUST leave no commit, no change to the branch and no change to the index of the worktree.
 
 #### Scenario: Unsafe input
 - **WHEN** the operator records an edit and the change folder has a link
 - **THEN** nothing is recorded and the result names the file
 
+#### Scenario: File left by another program
+- **WHEN** the change folder has a `.DS_Store` file or the swap file of an editor, in the first draft or in an edit
+- **THEN** nothing is recorded, the result names the file and tells the operator to delete it, and no commit holds the file
+
 #### Scenario: Git would change the bytes
 - **WHEN** a document has CRLF line ends and the attributes of the project make Git store LF
 - **THEN** the record is refused before a commit, the index is as before, and the result names the file and the attribute
 
+#### Scenario: First draft with CRLF
+- **WHEN** the Scout returns text with CRLF line ends and the project has `* text=auto`
+- **THEN** the draft writer writes LF line ends, and the first draft is recorded
+
+#### Scenario: Edit during the record
+- **WHEN** another program changes a document after the record read it and before the commit
+- **THEN** the commit holds the text that the record checked, and `status` shows the document as changed
+
+#### Scenario: Staged change of another file
+- **WHEN** the index of the worktree has a staged change of a file outside the change folder
+- **THEN** no commit holds that change, and `status` still shows it
+
+#### Scenario: Retry after a lost ledger write
+- **WHEN** the record made its commit and the ledger write did not complete
+- **THEN** the next record makes no new commit, and the run record gets that commit and its digest
+
 ### Requirement: Approval view
 
-The local approval MUST show each changed file of the specification as text, also when a Git attribute marks the file as binary. It MUST refuse a view that is not complete.
-Each typed decision MUST print a control character in a visible escaped form.
+The local approval MUST show each changed file of the specification as text, also when a Git attribute marks the file as binary. It MUST show each other file as Git shows it. It MUST refuse a view that is not complete.
+Each typed decision MUST print the bytes of the patch without a trim, and MUST print a control character in a visible escaped form.
 
 #### Scenario: Escape character in the request
 - **WHEN** the request contains an escape character
@@ -155,6 +189,14 @@ Each typed decision MUST print a control character in a visible escaped form.
 #### Scenario: Attribute that hides text
 - **WHEN** the `.gitattributes` file of the project marks Markdown files as `-diff` or `binary`
 - **THEN** the approval shows each line of each changed document
+
+#### Scenario: Binary file of a contract revision
+- **WHEN** the operator approves a contract revision and the candidate has a changed binary file outside the change folder
+- **THEN** the approval shows that file as a binary file, and each changed document as text
+
+#### Scenario: Spaces at a line end
+- **WHEN** the last changed line of a document ends with two spaces
+- **THEN** the approval prints the two spaces
 
 #### Scenario: View too large
 - **WHEN** the changes are larger than the limit of the approval view

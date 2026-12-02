@@ -3,7 +3,7 @@
 Status: **proposed, not approved.** This proposal does not authorise implementation, installation or model calls.
 On 1 December 2026 the operator selected a local browser page for this step and answered the [decisions](design.md#decisions-of-the-operator).
 On 2 December 2026, after an independent [review](design.md#review-of-1-december-2026), the operator set the order. Those answers do not approve this text.
-A [second review](design.md#review-of-2-december-2026) of the corrected plan is also corrected in this text.
+A [second review](design.md#review-of-2-december-2026) and a [third review](design.md#third-review-2-december-2026) of the corrected plan are also corrected in this text.
 A [throwaway prototype](../../../spikes/specification-editor/README.md) tests it.
 
 ## Why
@@ -29,7 +29,7 @@ Basis: the source functions and the pinned OpenSpec CLI, on copies of the drafts
 1. **Checks at the review.** One set of checks finds each fault that a later stage refuses for certain, in the exact recorded files of the change.
    This includes a conflict with the present specifications of the project, which today stops the archive after the merge.
    `aegean status` shows the faults and `aegean approve` refuses them. The checks apply to an edit from any editor.
-   The record step reads Git output as bytes and compares the staged bytes before it commits, so it cannot leave a commit that the run record does not get.
+   One record function records the first draft and each edit. It commits exactly the bytes that it checked, and it refuses a file other than the six documents before a commit.
    They ship first, as their own pull request, and are installed before the editor work starts.
 2. **A browser editor.** `aegean edit --run ID` opens a local page with the six specification documents.
    The operator edits the exact text. The page saves by itself and shows what each stage reads from the document.
@@ -80,8 +80,8 @@ the operator's answers of 1 and 2 December. If the operator approves this change
   No framework, no bundler and no agent library.
 - Policy: groups 1 to 5 change no policy value. The policy identity uses `toolchain.json` values only, and they edit none of them.
   The question screen (group 6) needs the question call, which comes with policy `0.9.0`.
-- Size: about 900 lines for the checks, 2,000 for the editor and the guide, 150 for the request and 200 for the question screen, with tests.
-  The first review added the Git copy, the heading parser and the lock to the first estimate, and the second review added the byte reads and the record comparison.
+- Size: about 1,000 lines for the checks, 2,000 for the editor and the guide, 150 for the request and 200 for the question screen, with tests.
+  The first review added the Git copy, the heading parser and the lock to the first estimate. The second review added the byte reads, and the third the record function and the confined reader.
   This is an estimate, not a measurement. The present guide is 1,064 lines with tests.
 - Ledger: no new field and no new event. The schema of a run is strict, so a new field would make the shared ledger unreadable to an older release.
 - Hosts: each host needs a new installation and `aegean qualify`. A run with an open pilot authorisation cannot continue after an installation,

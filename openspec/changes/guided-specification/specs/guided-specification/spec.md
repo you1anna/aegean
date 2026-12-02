@@ -60,7 +60,7 @@ The operator MUST be able to skip the questions; a skip MUST make no model call.
 
 The run MUST keep the state of the questions in its own directory, with no new ledger field. The system MUST NOT start the draft call while a question has no answer.
 Before the draft call, the system MUST seal the answers or the skip once for each run, without a change to the request. A partial answer MUST NOT write the ledger.
-An answer MUST NOT change after the seal. The draft input, the identity of the draft call and both approval modes MUST bind the seal.
+An answer MUST NOT change after the seal.
 
 #### Scenario: Pending questions
 - **WHEN** a question has no answer and the operator runs `aegean resume`
@@ -90,21 +90,9 @@ An answer MUST NOT change after the seal. The draft input, the identity of the d
 - **WHEN** the answers are sealed and the operator saves an answer
 - **THEN** the answer function refuses it, and the seal does not change
 
-#### Scenario: Retry after the draft call
-- **WHEN** the draft call completed and the command stopped before it recorded the draft
-- **THEN** a retry uses the same seal and the saved result, and no new model call occurs
-
-#### Scenario: Changed seal before a retry
-- **WHEN** the seal file changed after the draft call and before the retry
-- **THEN** the retry is refused, and the saved result is not used
-
 #### Scenario: Request stays bound
 - **WHEN** the operator answers the questions of an authorised pilot run
 - **THEN** the request keeps its digest and the authorisation stays valid
-
-#### Scenario: Changed seal after the draft
-- **WHEN** the seal file changes after the draft
-- **THEN** the approval is refused in each approval mode
 
 #### Scenario: Private answers
 - **WHEN** the project uses `github-comments`
@@ -117,6 +105,27 @@ An answer MUST NOT change after the seal. The draft input, the identity of the d
 #### Scenario: Expiry before the draft
 - **WHEN** the pilot authorisation expires after the questions and before the draft
 - **THEN** no draft call starts, and the run can only be cancelled
+
+### Requirement: Seal bound to each draft call
+
+The draft input, the identity of each draft call and both approval modes MUST bind the seal.
+Each draft call MUST have the seal digest of the earlier draft calls of its run, also after a pause and a resume.
+
+#### Scenario: Retry after the draft call
+- **WHEN** the draft call completed and the command stopped before it recorded the draft
+- **THEN** a retry uses the same seal and the saved result, and no new model call occurs
+
+#### Scenario: Changed seal before a retry
+- **WHEN** the seal file changed after the draft call and before the retry
+- **THEN** the retry is refused, and the saved result is not used
+
+#### Scenario: Changed seal after a pause
+- **WHEN** a retry was refused for a changed seal, and the operator then runs `aegean resume` on the paused run
+- **THEN** no draft call starts, also with a new effect key
+
+#### Scenario: Changed seal after the draft
+- **WHEN** the seal file changes after the draft
+- **THEN** the approval is refused in each approval mode, also for a comment that names the exact specification
 
 ### Requirement: Answers at the review
 

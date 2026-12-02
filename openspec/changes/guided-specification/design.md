@@ -73,6 +73,7 @@ A retry after a completed question call reads the saved result and makes no new 
 
 **Answers.** One answer function writes `clarifications.md` in the run directory, atomically. It takes only the run lock (`executionLock`).
 It does not use the wrapper of the typed decisions, which reads the ledger and can write it for a repository permit. So a partial save needs no network and writes no ledger.
+The caller gives the owner kind. The terminal takes the lock as an ordinary command. The page of the specification editor takes it as the editor, with its session ID. So a save from the page keeps its own edit lease.
 The function refuses each change after the seal exists.
 The guide asks the questions with `select` in the terminal, with the recommended options first. The operator can write another answer or select "Let the Scout decide".
 Later, the page of the [specification editor](../specification-editor/design.md#9-the-question-step) calls the same function.
@@ -89,13 +90,19 @@ If a question call started and its outcome is unknown, `resume` seals nothing, s
 **Binding.**
 
 - The draft prompt takes the answers from the seal only.
-- The identity of the draft call records the digest of the seal. Today a replay of a completed call keeps the original context digest, so it accepts a changed prompt.
+- The identity of each draft call records the digest of the seal, computed from the bytes of the seal file. Today a replay of a completed call keeps the original context digest, so it accepts a changed prompt.
   In the review of 2 December, a second call of the same key with other answers gave the saved result of the first call. The replay compares the seal digest and refuses another seal.
   The rule for the context digest stays.
-- The local approval artifact holds the digest of the seal. The artifact is a local file, so this is no ledger change.
-- In comment mode, a run has one seal, so each revision of the run comes from the answers of that seal. `resume` accepts a comment only if the seal still has the digest in the identity of the draft call.
+- The key alone does not bind the seal. A refused replay pauses the run, and `resume` then adds an event, so the next key is new. In the [third review](../specification-editor/design.md#third-review-2-december-2026), a refused key `scout-0-0` was followed by an admitted call at `scout-0-2`.
+  So the budget adapter compares the seal digest with that of each earlier draft reservation of the run. It does this under the budget lock, before it admits a draft call.
+  A difference starts no process. The run stays paused until the seal file is restored or the run is cancelled.
+- `approve` computes the seal digest again before the prompt and after the confirmation, and compares it with the draft reservations. The local approval artifact holds the digest.
+- In comment mode, a run has one seal, so each revision of the run comes from the answers of that seal. `resume` does the same comparison directly before it accepts the exact-specification comment.
 - The guide and `approve` show the sealed answers in the terminal. The pull request contains no answer text and no digest of the answers: an answer is often one of a few options, so a digest could show it.
 - A changed seal file makes the approval fail in each mode.
+
+The approval artifact and the budget file are local files, so the binding adds no ledger field. The call identity in the budget file of the run gets the seal digest, and the question call gets its own role.
+The schema of that file is strict, but a release reads the file only for a run of its own policy identity (`usage-budget.ts`). So this is a local format change for runs of policy `0.9.0`; a run of an older policy can only be cancelled (task 1.6).
 
 Admission control counts the call like any other role call. The minimum model calls in the guide limits change from 4 to 5.
 If the pilot authorisation expires between the questions and the draft, no draft call starts, and the run can only be cancelled, as today.
@@ -127,10 +134,10 @@ The operator accepted this risk on 26 November 2026, on the condition that the p
 | Area | Plan |
 | --- | --- |
 | Capacity | One extra Scout call for clarification and at most one for a redraft. Admission control limits both. Each call records its tokens. |
-| Concurrency | One answer function writes the answers, only under the run lock, and never after the seal. The guide and the page of the specification editor use it. A second writer on the same run is refused, as today, and a command that takes the run lock closes the page for edits. |
-| Data integrity | The question call and the draft have different effect keys. One seal for each run: the identity of the draft call, the local approval artifact and the comment acceptance check its digest. A guard test keeps the run fields of the ledger unchanged. |
+| Concurrency | One answer function writes the answers, only under the run lock, and never after the seal. The guide and the page of the specification editor use it, each with its owner kind. A second writer on the same run is refused, as today, and a command that takes the run lock closes the page for edits. The seal digest of a new draft reservation is compared under the budget lock, so two resumes cannot both pass the check. |
+| Data integrity | The question call and the draft have different effect keys. One seal for each run: each draft reservation, the local approval artifact and the comment acceptance check its digest, also after a pause and a resume. A guard test keeps the run fields of the ledger unchanged. |
 | Code quality | Prompt text and parsers stay in `src/domain/scout.ts`. The summary uses the heading parser of the specification checks. Guide steps stay in `src/application/guide.ts`. Effects stay in commands. |
-| Verification | Unit tests for the parsers and the page. Guide tests with a scripted UI. Interruption tests for each new write, a retry after a completed question call, partial answers, an answer after the seal, a changed seal in each approval mode and an expiry before the draft. With the real budget adapter: a retry after the draft call, and a changed seal before that retry. Zero questions and a skip. One live pilot run. |
+| Verification | Unit tests for the parsers and the page. Guide tests with a scripted UI. Interruption tests for each new write, a retry after a completed question call, partial answers, an answer after the seal, a changed seal in each approval mode and an expiry before the draft. With the real budget adapter: a retry after the draft call, a changed seal before that retry, and a pause and a resume after that refusal. Zero questions and a skip. One live pilot run. |
 | Observability | Each pilot note records the question count, the answers that differ from the recommendation, the redraft count, the page size and the review time. |
 | Recovery | An interrupted clarification keeps the questions; `resume` shows them again without a new call. A retry after the draft call uses the same seal and the saved result. An expired run can only be cancelled, as today. |
 

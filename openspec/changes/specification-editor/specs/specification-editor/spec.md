@@ -9,14 +9,14 @@ Let the operator correct the documents that Aegean consumes, and answer the ques
 ### Requirement: Open the editor
 
 `aegean edit --run ID` MUST open a drafted run of this host, or a requested run whose questions are pending, in the operator's browser and wait for the result.
-It MUST refuse a run in another state, a run of another host, an expired authorisation and a terminal that is not interactive.
+It MUST refuse a run in another state, a run of another host and a run whose local generation is 0. It MUST also refuse an expired authorisation and a terminal that is not interactive.
 
 #### Scenario: Drafted run
 - **WHEN** the operator runs the command for a run in `spec-drafted`
 - **THEN** the browser shows the documents of that run and the terminal shows that it waits
 
 #### Scenario: Refused run
-- **WHEN** the run is approved, ended, expired, owned by another host, or requested without pending questions
+- **WHEN** the run is approved, ended, expired, owned by another host, requested without pending questions, or has local generation 0
 - **THEN** the command names the reason and starts no server
 
 #### Scenario: Pipe or script
@@ -112,7 +112,7 @@ The page MUST keep both versions and let the operator compare them and select on
 
 The system MUST refuse a save when another command holds the run lock, or when another command took the run lock after the page opened.
 A save MUST hold the run lock only for its check and its write, and MUST NOT read the ledger. The system MUST NOT hold a lock while the operator edits.
-A command MUST NOT remove the lock of another process, except `aegean recover` after it checks that the process stopped.
+A command MUST NOT remove the lock of another process, except `aegean recover` after it checks that the process stopped. `aegean recover` MUST check the owner record again after its exclusive claim.
 
 #### Scenario: Approved in another terminal
 - **WHEN** the specification is approved in another terminal, in either approval mode, and the operator then types in the page
@@ -124,12 +124,20 @@ A command MUST NOT remove the lock of another process, except `aegean recover` a
 - **AND** the page refuses each later save and tells the operator to open it again
 
 #### Scenario: Command during the open
-- **WHEN** another command takes the run lock while `aegean edit` reads the ledger
-- **THEN** the page does not open for edits, and the command names the reason
+- **WHEN** another command, or a second `aegean edit` for the same run, takes the run lock while `aegean edit` reads the ledger
+- **THEN** the first page does not open for edits, and the command names the reason
 
 #### Scenario: Stopped editor
 - **WHEN** the editor process stops in another way than Ctrl-C or a stop signal while it holds the run lock
 - **THEN** the next command waits two seconds, refuses and names `aegean recover`, and `aegean recover` removes the lock only after it checks that the process stopped
+
+#### Scenario: Lock without an owner record
+- **WHEN** the lock folder still has no owner record after two seconds
+- **THEN** the command refuses and names the process audit, because `aegean recover` refuses such a lock
+
+#### Scenario: Two recoveries
+- **WHEN** two `aegean recover` commands check the same stopped lock, and a new command takes the lock after the first recovery
+- **THEN** the second recovery refuses after its claim, and the new lock stays
 
 ### Requirement: Checks, comparison and restore
 
@@ -232,6 +240,14 @@ an option, the operator's own text, or a decision for the Scout. It MUST NOT cha
 #### Scenario: Sealed answers
 - **WHEN** `aegean resume` sealed the answers in another terminal and the operator then changes an answer
 - **THEN** the change is refused
+
+#### Scenario: Answer from the page
+- **WHEN** the page saves an answer
+- **THEN** the answer function takes the run lock as the editor, and the page keeps its edit lease for the next answer
+
+#### Scenario: Answer from the terminal
+- **WHEN** the operator saves an answer in the terminal while the page is open
+- **THEN** the page refuses each later save and tells the operator to open it again
 
 ### Requirement: Request document
 
