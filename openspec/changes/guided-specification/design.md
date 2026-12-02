@@ -7,7 +7,7 @@ The [requirements](specs/guided-specification/spec.md) own observable behaviour.
 
 The existing evidence establishes review friction, not the effectiveness of this design:
 
-- `trial-05` produced a 5,024-word contract with 16 requirements and 41 scenarios. Its authorisation expired during review.
+- `trial-05` produced a 5,024-word contract with 16 requirements and 41 scenarios (local run records, outside Git). Its authorisation expired during review.
 - `trial-03` left four questions and three uncovered needs. [Pilot notes](../../../docs/PILOT-NOTES.md) own these observations.
 - The Scout reports its own coverage. Code currently identifies only its explicit `NOT COVERED` entries.
 - Preparation binds the request, base commit and policy. An expired pilot requires cancellation; a changed request cannot silently reuse its authority.
