@@ -49,7 +49,7 @@ Finding from the source, not from a live run: the guide keeps each saved limit t
 Saved limits of 30 minutes, 6 calls and 20 active minutes thus give 1440, 6 and 20. The operator must enter 12 calls and 60 active minutes.
 
 Next step: the operator runs the canary through `aegean guide`, with limits of 1440 minutes, 12 calls and 60 active minutes.
-Capture the console output and write a pilot note. Record the baseline for task 0.2 of the guided specification.
+Capture the console output and write a pilot note. Task 1.3 of the guided specification compares its trial with this baseline.
 
 ## 26 November 2026: Canary stopped at the request step
 
