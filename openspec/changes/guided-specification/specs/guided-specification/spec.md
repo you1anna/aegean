@@ -65,7 +65,7 @@ The brief MUST state the outcome, stable acceptance IDs, scope boundaries and pl
 
 ### Requirement: Proportionate engineering assessment
 
-Aegean MUST assess security, privacy, data integrity, concurrency, performance, capacity, usability, accessibility, failure handling and recovery, observability, compatibility, reuse and maintainability. Each assessment MUST name relevant evidence, justify an exclusion or state uncertainty. The model assessment MUST remain a proposal until the operator confirms or changes it. Approval MUST require an operator decision for every concern. Existing safeguards can satisfy a concern. A new numerical target MUST remain proposed until the operator accepts it.
+Aegean MUST assess security, privacy, data integrity, concurrency, performance, capacity, usability, accessibility, failure handling and recovery, observability, compatibility, reuse and maintainability. Each assessment MUST name relevant evidence, justify an exclusion or state uncertainty. Existing safeguards can satisfy a concern. A new numerical target MUST remain proposed until the operator accepts it.
 
 #### Scenario: Existing safeguard is sufficient
 - **WHEN** the project already provides a relevant safeguard
@@ -76,6 +76,10 @@ Aegean MUST assess security, privacy, data integrity, concurrency, performance, 
 - **WHEN** the request asks for speed without a workload or limit
 - **THEN** Aegean identifies the uncertainty or proposes a workload and limit with a reason
 - **AND** it does not record the proposed numbers as an existing operator decision
+
+### Requirement: Operator decisions for quality concerns
+
+The model assessment MUST remain a proposal until the operator confirms or changes it. Approval MUST require an operator decision for every concern.
 
 #### Scenario: Open quality concern
 - **WHEN** the request and repository do not resolve a relevant or uncertain concern
