@@ -65,7 +65,7 @@ The brief MUST state the outcome, stable acceptance IDs, scope boundaries and pl
 
 ### Requirement: Proportionate engineering assessment
 
-Aegean MUST assess security, privacy, integrity, concurrency, performance, capacity, usability, accessibility, recovery, observability, compatibility and maintainability. Each assessment MUST name relevant evidence, justify an exclusion or state uncertainty. Existing safeguards can satisfy a concern. A new numerical target MUST remain proposed until the operator accepts it.
+Aegean MUST assess security, privacy, data integrity, concurrency, performance, capacity, usability, accessibility, failure handling and recovery, observability, compatibility, reuse and maintainability. Each assessment MUST name relevant evidence, justify an exclusion or state uncertainty. The model assessment MUST remain a proposal until the operator confirms or changes it. Approval MUST require an operator decision for every concern. Existing safeguards can satisfy a concern. A new numerical target MUST remain proposed until the operator accepts it.
 
 #### Scenario: Existing safeguard is sufficient
 - **WHEN** the project already provides a relevant safeguard
@@ -77,13 +77,24 @@ Aegean MUST assess security, privacy, integrity, concurrency, performance, capac
 - **THEN** Aegean identifies the uncertainty or proposes a workload and limit with a reason
 - **AND** it does not record the proposed numbers as an existing operator decision
 
+#### Scenario: Open quality concern
+- **WHEN** the request and repository do not resolve a relevant or uncertain concern
+- **THEN** the guide asks the operator about that concern before review
+- **AND** it preserves the exact answer in the definition revision
+
+#### Scenario: Unconfirmed concern at approval
+- **WHEN** a concern has no operator decision
+- **THEN** approval is refused
+- **AND** the review names each unconfirmed concern
+
 ### Requirement: Questions follow current decisions
 
 The guide MUST present consequential questions one at a time and accept answers in the operator's own words. It MUST use current answers before it selects a later question. Recommendations MUST be explicit. Clear requests MUST NOT receive questions merely to fill a quota.
 
 #### Scenario: Clear request
 - **WHEN** the supplied facts and decisions resolve the scope
-- **THEN** the guide proceeds to review without a compulsory interview
+- **THEN** the guide asks no further questions
+- **AND** it still shows the quality confirmation before review
 
 #### Scenario: An answer changes the next question
 - **WHEN** an answer resolves or changes a later decision
@@ -106,12 +117,16 @@ The operator MUST be able to correct a definition within its authorised allowanc
 
 ### Requirement: Structural validation before approval
 
-Code MUST check unique acceptance IDs, valid requirement links, coverage in both directions, quality references, supported format, allowed paths and downstream input capacity. The trace view and test stage MUST share requirement interpretation. Structural faults MUST preserve the draft and block approval. A valid link MUST NOT be presented as proof of correct meaning.
+Code MUST check unique acceptance IDs, valid requirement links, coverage in both directions, quality references, supported format, allowed paths and downstream input capacity. Each confirmed quality decision MUST link to a requirement, an acceptance example or a recorded exclusion. The trace view and test stage MUST share requirement interpretation. Structural faults MUST preserve the draft and block approval. A valid link MUST NOT be presented as proof of correct meaning.
 
 #### Scenario: Broken or missing link
 - **WHEN** a criterion lacks a requirement, a requirement lacks a criterion, or a link names an unknown ID
 - **THEN** the review identifies the fault and approval is refused
 - **AND** the draft remains available for correction
+
+#### Scenario: Quality decision missing from the contract
+- **WHEN** a confirmed quality decision has no linked requirement, acceptance example or recorded exclusion
+- **THEN** the review identifies that decision and approval is refused
 
 #### Scenario: Apparent link inside an example
 - **WHEN** text inside a code example resembles a requirement link

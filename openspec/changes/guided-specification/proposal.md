@@ -14,9 +14,11 @@ Current drafts demand too much reading, and the run makes normal corrections dif
 
 1. **Describe the idea.** Use your own words. Aegean checks relevant project files and existing features before it proposes new work.
 2. **Shape a short brief.** See the outcome, acceptance examples, boundaries and planned evidence. Aegean proposes proportionate engineering safeguards.
-3. **Resolve useful questions.** Answer one consequential question at a time, accept a recommendation or use your own words. Clear requests need no interview.
+3. **Resolve the important aspects.** Aegean assesses each engineering quality, for example performance, usability, security and recovery.
+   It asks one question at a time about each open aspect; accept a recommendation or use your own words.
+   Confirm the remaining proposed defaults and exclusions on one screen. Approval stays blocked until you decide every quality.
 4. **Change your mind or pause.** Aegean saves decisions and revisions. An exhausted allowance pauses the definition; it does not erase the work.
-5. **Review the result.** Aegean derives the detailed contract, checks its structure and shows changes since the last review. The complete contract remains available.
+5. **Review the result.** Aegean derives the detailed contract, checks its structure and its link to each quality decision, and shows changes since the last review. The complete contract remains available.
 6. **Approve the exact revision.** Aegean freezes that revision for an authorised execution run. Later edits need another approval; publication and merge remain separate decisions.
 
 The brief aims for one page. Its size never justifies an omitted requirement or an automatic split.

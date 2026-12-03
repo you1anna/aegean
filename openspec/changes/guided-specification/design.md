@@ -69,6 +69,7 @@ Repository text remains untrusted context and cannot grant permissions.
 Present one consequential question at a time, with a recommendation where justified and a free-text answer route.
 Later questions must use the latest answers. A fixed batch generated before those answers is not adaptive dialogue.
 Do not ask merely to fill a question quota. Clearly identify unresolved decisions and proposed defaults.
+A clear request skips open questions, not the quality confirmation in [decision 4](#4-assess-engineering-qualities-proportionately).
 
 The guide saves each answer before the next model call. A correction creates a revision and invalidates dependent contract or review results.
 When the allowance ends, offer a saved pause and a deliberate continuation. There is no fixed one-redraft dead end.
@@ -76,13 +77,15 @@ This changes the earlier proposed limits; it does not increase any allowance alr
 
 ### 4. Assess engineering qualities proportionately
 
-Code owns the concern list and validates complete assessments. The Scout proposes applicability; code cannot prove that judgement.
+Code owns the concern list and validates complete assessments. The Scout proposes an assessment for each concern; the operator decides it.
 Cover security and privacy, data integrity and concurrency, performance and capacity, usability and accessibility,
 failure handling and recovery, observability, compatibility, reuse and maintainability.
 
 For each concern, record relevance, a justified exclusion or unresolved uncertainty.
 A relevant concern links to an acceptance example or an existing safeguard with a planned check.
-Surface material decisions in the brief; keep routine rationale available without making the user complete a checklist.
+Ask about each relevant or uncertain concern that the request and repository do not resolve.
+Show the remaining proposals on one confirmation screen; the operator accepts or changes each one.
+Approval needs an operator decision for every concern. Each decision links to a requirement, an acceptance example or a recorded exclusion.
 Testability comes from a defined evidence method for each example.
 
 A numerical target needs a workload, environment and rationale. Do not silently turn “fast” into an approved time limit.
@@ -156,6 +159,7 @@ Exercise a supported CLI handoff and an unsupported task without adding an adapt
 | Acceptance check | Required observation |
 | --- | --- |
 | Correction and resume | The operator completes the synthetic flow without manual file edits or lost decisions. |
+| Quality coverage | Every concern has an operator decision; each decision appears in the contract or as a recorded exclusion. |
 | Scope fidelity | Every reference need is retained or explicitly excluded by the operator; material additions are visible. |
 | Structural integrity | All seeded structural faults block approval; valid fixtures pass with the shared heading and format rules. |
 | Handoff identity | The approved bytes are the bytes downstream roles receive; stale and duplicate effects are rejected or reconciled. |
