@@ -25,6 +25,20 @@ Expand the record for the result under review. Older installation and branch not
 <details>
 <summary>Source checks, host observations and trial history</summary>
 
+## 5 December 2026: Next step is one complete run
+
+No source changed. No real run has passed the specification approval, so the build, verification and review stages have no live evidence.
+The open plans (guided specification, specification editor) improve the review step. Neither has approval, and neither is a prerequisite for a run.
+On 5 December 2026, `doctor` reported "dedicated Colima VM unavailable": the `aegean` Colima profile was stopped.
+The spinner fix (`297c737`) is not installed. The installed release is still `0.1.0-7074dec71684`.
+
+Next step (a recommendation, not an operator decision): pause new planning and take one very small request through all stages.
+
+1. Start the verifier VM: `colima start -p aegean`. Then run `doctor --require prerequisites`.
+2. Run `aegean guide` on the pilot project with a one-sentence request and limits of 1440 minutes, 12 calls and 60 active minutes.
+3. If the draft is adequate, approve it. Fix only the fault that stops the run, then run again.
+4. Capture the console output and write a pilot note for each run.
+
 ## 1 December 2026: Guide spinner without flicker
 
 The spinner left the cursor visible and erased its line before each frame, in three writes. Each frame is now one write over the old text, with the cursor hidden.
