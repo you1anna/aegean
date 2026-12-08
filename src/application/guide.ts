@@ -10,6 +10,7 @@ import { reviewFlags, type ReviewSummary } from '../domain/scout.js';
 import type { State } from '../domain/run.js';
 import { recoveryHint } from './cli-arguments.js';
 import { describeIdea } from './guide-idea.js';
+import { ProjectPreviewChanged } from './definition.js';
 import { DEFINITION_LIMITS } from '../domain/definition.js';
 import type { Readiness } from './runtime.js';
 
@@ -26,7 +27,7 @@ export interface Guide {
 export interface GuideOutcome { run?: string; interrupted: boolean }
 
 interface Listing { runs: { id: string; host: string; state: string }[] }
-interface ProjectCheck { base: string; project: { repository: string }; agentContext: { files: { path: string; bytes: number; required: boolean }[]; omitted: string[]; bytes: number; limitBytes: number } }
+interface ProjectCheck { base: string; project: { repository: string }; agentContext: { digest: string; files: { path: string; bytes: number; required: boolean }[]; omitted: string[]; bytes: number; limitBytes: number } }
 interface Prepared { id: string; reused: boolean }
 interface Resumed { blocked?: string; action?: string; pr?: number }
 interface RunStatus { state: State; reason?: string; error?: string; spec?: string; pilot?: { expiresAt: string }; specification?: string; review?: ReviewSummary; next?: string[] }
@@ -42,11 +43,17 @@ const shown = (args: string[]) => `aegean ${args.map(arg => /^[\w@%+=:,./-]+$/.t
 
 /** Runs one installed command. A failure is shown with its recovery hint; the caller offers the next choice. */
 async function command<T>(g: Guide, args: string[], mode: Mode): Promise<T | undefined> {
+  if (g.signal.aborted) throw new GuideStop(true);
   if (mode === 'terminal' || mode.echo !== false) g.ui.note(`$ ${shown(args)}`);
-  try { return (mode === 'terminal' ? await g.execute(args) : await g.ui.task(mode.label, () => g.execute(args))) as T; }
+  try {
+    const result = mode === 'terminal' ? await g.execute(args) : await g.ui.task(mode.label, () => g.execute(args));
+    if (g.signal.aborted) throw new GuideStop(true);
+    return result as T;
+  }
   catch (error) {
     if (error instanceof GuideStop) throw error;
     if (g.signal.aborted) throw new GuideStop(true);
+    if (error instanceof ProjectPreviewChanged) throw error;
     const message = error instanceof Error ? error.message : String(error);
     g.ui.bad(message); g.ui.note(recoveryHint(args[0], message));
     return undefined;
@@ -105,7 +112,7 @@ async function chooseRun(g: Guide, readiness: Readiness): Promise<string | undef
   }
 }
 
-async function project(g: Guide): Promise<void> {
+async function project(g: Guide): Promise<string> {
   g.ui.step('Project');
   for (;;) {
     const check = await command<ProjectCheck>(g, ['project', 'check'], { label: 'Check the project in this folder' });
@@ -119,7 +126,7 @@ async function project(g: Guide): Promise<void> {
     g.ui.note('To add a file, commit it and add its path to modelExecution.task.paths in aegean.json.');
     const choice = await g.ui.select('Is this the correct project and file list?', [{ value: 'yes', label: 'Yes, continue' }, { value: 'again', label: 'Check the project again' }, stop]);
     if (choice === 'stop') throw new GuideStop();
-    if (choice === 'yes') return;
+    if (choice === 'yes') return context.digest;
   }
 }
 
@@ -165,7 +172,7 @@ async function savedRequests(g: Guide): Promise<Choice<string>[]> {
   }));
 }
 
-async function request(g: Guide): Promise<string> {
+async function request(g: Guide, expectedContext: string): Promise<string> {
   g.ui.step('Request');
   g.ui.say('Describe an idea, or use a request that gives the goal, the limits and the tests of success. The Scout proposes the design.');
   for (;;) {
@@ -178,7 +185,7 @@ async function request(g: Guide): Promise<string> {
     ]);
     if (source === 'stop') throw new GuideStop();
     if (source === 'idea') {
-      const approved = await describeIdea({ ui: g.ui, state: g.state, run: <T>(args: string[], mode: Mode) => command<T>(g, args, mode) });
+      const approved = await describeIdea({ ui: g.ui, state: g.state, signal: g.signal, expectedContext, run: <T>(args: string[], mode: Mode) => command<T>(g, args, mode) });
       if (!approved) continue;
       if (!approved.prepare) throw new GuideStop();
       const prepared = await command<Prepared>(g, ['prepare', '--request', approved.request, '--expect-digest', approved.digest, '--expect-base', approved.base], { label: 'Prepare the run' });
@@ -359,7 +366,14 @@ export async function guide(g: Guide): Promise<GuideOutcome> {
     ]);
     const readiness = await host(g);
     run = await chooseRun(g, readiness);
-    if (!run) { await project(g); run = await request(g); }
+    while (!run) {
+      const context = await project(g);
+      try { run = await request(g, context); }
+      catch (error) {
+        if (!(error instanceof ProjectPreviewChanged)) throw error;
+        g.ui.warn(error.message);
+      }
+    }
     await runLoop(g, run, readiness);
     return { ...(run ? { run } : {}), interrupted: false };
   } catch (error) {

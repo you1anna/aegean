@@ -17,7 +17,7 @@ import { startDefinition, askQuestions, draftBrief, reviseBrief, acceptBrief } f
 import { checkProject, agentContext } from './application/project-check.js';
 import { releaseInfo, authCommand, verifierCommand } from './application/operator.js';
 import { parsePilotLimits } from './domain/pilot-limits.js';
-import { validateArguments } from './application/cli-arguments.js';
+import { parseArguments } from './application/cli-arguments.js';
 import { reserveHost } from './adapters/host-activity.js';
 import { OperatorLog, setOperatorLog, failureCode } from './adapters/operator-log.js';
 import { readBoundedEvidenceFile } from './adapters/acceptance-evidence.js';
@@ -58,7 +58,7 @@ async function dispatch(args: string[], report: (line: string) => void = line =>
       case 'info': result = await releaseInfo(root); break;
       case 'auth': result = await authCommand(root,args[1] ?? '',args[2],controller.signal); break;
       case 'verifier': result = await verifierCommand(args[1] ?? '',controller.signal,args.includes('--confirm-stopped')); break;
-      case 'project': if(args[1] !== 'check') throw new Error('Usage: aegean project check'); { const check = await checkProject(process.cwd(),controller.signal); result = { ...check, agentContext: await agentContext(check.repo, check.project) }; break; }
+      case 'project': if(args[1] !== 'check') throw new Error('Usage: aegean project check'); { const check = await checkProject(process.cwd(),controller.signal); result = { ...check, agentContext: await agentContext(check.repo, check.project, check.base, controller.signal) }; break; }
       case 'prepare': {
         const bytes = await readBoundedEvidenceFile(resolve(required('--request')),60_000);
         const expected = optional('--expect-digest');
@@ -66,7 +66,7 @@ async function dispatch(args: string[], report: (line: string) => void = line =>
         result = await prepareRun(process.cwd(),approvedRequest(bytes,expected),controller.signal,{digest:expected,base:required('--expect-base')}); break;
       }
       case 'define': switch (args[1]) {
-        case 'start': result = await startDefinition(root,process.cwd(),resolve(required('--idea')),controller.signal); break;
+        case 'start': result = await startDefinition(root,process.cwd(),resolve(required('--idea')),controller.signal,undefined,optional('--expect-context')); break;
         case 'questions': result = await askQuestions(root,process.cwd(),required('--definition'),controller.signal); break;
         case 'brief': result = await draftBrief(root,process.cwd(),required('--definition'),resolve(required('--answers')),controller.signal); break;
         case 'revise': result = await reviseBrief(root,process.cwd(),required('--definition'),resolve(required('--correction')),controller.signal); break;
@@ -141,16 +141,15 @@ let args = process.argv.slice(2);
 // At a terminal, the command without arguments starts the guide. Other callers get the command list.
 if (!args.length && process.stdin.isTTY && process.stdout.isTTY) args = ['guide'];
 try {
-  const help = validateArguments(args);
+  const {args:commandArgs, help} = parseArguments(args);
   if (help) { console.log(help); process.exit(0); }
   if (args[0] === 'guide') {
     const ui = terminalUi();
     const outcome = await guide({ ui, state: stateRoot(), signal: controller.signal, now: Date.now, edit: openEditor,
-      execute: async command => { if (validateArguments(command)) throw new Error('the guide runs commands only'); return dispatch(command, line => ui.note(line)); } });
+      execute: async command => { const parsed=parseArguments(command); if (parsed.help) throw new Error('the guide runs commands only'); return dispatch(parsed.args, line => ui.note(line)); } });
     if (outcome.interrupted) process.exitCode = 130;
   } else {
-    // The output format is not part of a command. Subcommands such as auth status read their words by position.
-    print(await dispatch(args.filter(arg => arg !== '--json')));
+    print(await dispatch(commandArgs));
   }
   if (controller.signal.aborted) process.exitCode = 130;
 } catch (error) {

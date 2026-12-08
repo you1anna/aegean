@@ -4,6 +4,7 @@ Status: **approved for implementation by the operator on 8 December 2026.** This
 The rest of the [proposal](proposal.md), [design](design.md) and [tasks](tasks.md) stays proposed and not approved.
 Independent review: six rounds with Codex. The last round found three defects in acceptance, which this plan corrects. No round approved the final plan. The operator decided to build without that approval.
 Two inspections of the code then changed this plan again (admission order, record checks, byte digests and publication recovery). These later revisions have no plan review.
+A later inspection added the confirmed file list, a common policy reader and checks for interrupted writes.
 
 ## Goal
 
@@ -30,7 +31,7 @@ This slice uses the 26 November limits: one call for all questions, one call for
 1. The request step offers "Describe your idea" as its first choice. The saved requests, "Use another request file" and "Write the request now" stay available, with their current behaviour.
 2. Before the first model call, the operator types a confirmation through the existing human-decision control. The confirmation binds:
    the definition ID, the host, the repository, the base commit, the digest of the committed project policy, the idea digest, the release identity,
-   the call allowance (3) and the expiry. Without an interactive terminal, or if the operator cancels, Aegean writes no definition folder.
+   the file list from the preview, the call allowance (3) and the expiry. Without an interactive terminal, or if the operator cancels, Aegean writes no definition folder.
 3. One model call returns from zero to five questions. Each question has a recommended answer and a one-sentence reason.
    The guide shows each question, its recommendation and its reason in full, one question at a time. For each question, the operator accepts the recommendation or types an answer.
    If there are no questions, the guide goes directly to the brief.
@@ -49,12 +50,13 @@ This slice uses the 26 November limits: one call for all questions, one call for
 7. The guide then asks whether to prepare a run now. "Stop here; the request is saved" ends the guide without a run. The request then appears in the saved-request list.
 8. "Prepare the run" runs `aegean prepare --request FILE --expect-digest HEX --expect-base SHA`. `prepare` computes the digest of the bytes that it read, before it decodes them,
    and requires valid UTF-8. The decoded text keeps a byte order mark, so its digest is the digest of the bytes. It refuses, before it writes a preparation intent or uses the ledger, if that digest or the project base differs.
-   If `prepare` reuses an existing run, it also compares the expected digest with the raw bytes of that run's saved request before it returns the run. Without the two new flags, `prepare` keeps its current behaviour.
+   If `prepare` reuses an existing run, it also compares the expected digest with the raw bytes of that run's saved request before it returns the run.
+   Preparation registers the run and its owner. Execution takes the repository permit when it needs it.
 9. Before a brief revision is saved, the `define` command checks that the brief fits the Scout context: it builds the Scout prompt for that brief at the bound base.
    A brief that does not fit ends the definition with a capacity fault.
 10. The model calls use the Scout's model profile from `toolchain.json`, the Scout's context reader and its input limit.
     The workflow policy, the policy identity, the run schema and the Scout prompt do not change.
-11. Each definition has at most three model calls, enforced by the existing usage budget. A repeated command with the same input after a successful call returns the saved result and makes no new call.
+11. The usage budget allows at most three model calls per definition. Before acceptance, a repeated successful call step returns its saved result for the same input.
 12. Any outcome other than a valid answer ends the definition: a provider failure, a timeout, an unusable answer, an interruption or a capacity fault. The usage stays recorded.
     After a provider failure, a timeout, an unusable answer or a capacity fault, the guide says so and returns to the request step.
     Ctrl-C during a call stops the guide, as it does today.
@@ -78,6 +80,7 @@ The guide runs it through `execute`, as it runs every other command.
 | `define accept --definition ID --revision N --digest HEX` | Checks the revision and digest, writes the request file and records the acceptance. | 0 |
 
 The guide runs `define start` in terminal mode, as it runs `authorize-pilot`, so that the operator types the confirmation directly.
+It passes the digest of the file preview with `--expect-context`. A changed preview requires a new project check in the guide.
 `dispatch` in `src/cli.ts` adds `define` to the commands that get a host reservation and a private diagnostic log.
 
 ### Private definition record
@@ -131,7 +134,7 @@ Stage changes happen only through these events:
 
 Rules:
 
-1. A command reads its input file into memory and validates it before it writes anything: the schema, the display safety, the mapping of answers to saved questions and the authority (admission step 3).
+1. Check the stage before the command reads its input file. For an allowed step, validate the schema, display safety, answers and authority before the stage changes.
    For `brief`, the answers must contain exactly one answer for each saved question. A refused input leaves the stage and the files unchanged.
 2. After validation, the command moves to the in-progress stage with the input digest, then writes the input file once. Only then does it reserve the call.
    After the stage moves, every failure ends the definition: a failed input write, a prompt that cannot be built and every call outcome other than a valid answer.
@@ -140,7 +143,7 @@ Rules:
 5. In `accepted` and `ended`, every command gets a refusal, except a repeated `define accept` with the same revision and digest in `accepted`, which returns the recorded request (see "Acceptance").
 6. A command for any other stage gets a refusal.
 
-Because each call key is used at most once, the budget replay path is never used for a definition.
+Each new call requires an unused reservation key and a new effect record. A previous reservation or effect with that key prevents launch.
 
 ### Acceptance
 
@@ -149,7 +152,7 @@ Because each call key is used at most once, the budget replay path is never used
 1. Run under the definition lock, in the project folder of the idea, with the record check of the admission step 1. An in-progress stage ends with `abandoned`. Check the stage, the revision and the digest of the bytes of the saved brief.
 2. Derive two names from the definition ID and the revision: the final name `requests/idea-<definition ID>-r<N>.md` and the temporary name `requests/.idea-<definition ID>-r<N>.partial`.
    The saved-request list shows only names that end in `.md`, so it never shows the temporary name.
-3. If the final name exists, this is a retry: go to step 7.
+3. If the final name exists before acceptance, continue at step 7. After acceptance, verify the private directory and the final file. Require one link and leave both names untouched.
 4. If the temporary name exists, it must be a regular file (not a link) with one link; otherwise refuse and leave it unchanged. Remove that directory entry.
    Never open an existing temporary file for writing. Create a new temporary file exclusively with mode 0600, write the bytes, flush the file and close it.
 5. Publish with a hard link from the temporary name to the final name. The link fails if the final name exists, so publication never replaces a file, also if another program creates that name after step 3.
@@ -187,7 +190,7 @@ Each `define` command that calls a model does these steps in this order:
    The project check comes after the release checks, so that the base is as recent as possible at the launch. The expiry is checked again after the last check. An authority that expired at the launch gets no process.
    After a refusal in steps 2 or 3, the stage and the files stay unchanged.
 4. Call `requireSubscriptions`. Then move to the in-progress stage and write the input once (stage rule 2).
-5. Build the prompt from the committed objects of the recorded base commit, not from `HEAD`. `sourceContext` gets an optional commit argument for this; the Scout path keeps its current behaviour.
+5. Build the prompt from the committed objects of the recorded base commit. Include only files from the confirmed preview. Omit optional files if necessary to fit the prompt.
    If the prompt is larger than the Scout input limit, the definition ends with the fault `capacity`. Another failure to build the prompt ends it with `failed`.
 6. Call `budgetedRole` with a fixed key (`define-questions`, `define-brief`, `define-redraft`) and a maximum of three calls.
    - The ownership callback repeats step 3 only until the launch starts. After the launch, it does nothing, so that the budget always records the usage and the duration of a call that ran.
@@ -195,9 +198,12 @@ Each `define` command that calls a model does these steps in this order:
    - The existing budget code owns the token reservation and the usage record.
 7. Classify the outcome. A valid answer needs a completed receipt, exit code 0, no interruption, known token usage, a reported model that matches the profile, a strict Zod parse and no unsafe display character.
    Every other outcome, including an exception from `budgetedRole`, moves the stage to `ended`. Model text never goes into an error message or a log.
+   If a directory flush fails after a stage rename, verify the visible stage and retry the flush under the lock.
+   If the terminal fault cannot be saved, retain the lock and require a new idea.
+   Once the completed stage is durable, an interruption stops the command and preserves the saved answer and its digest.
 
 In steps 3 and 5, the project policy is the committed `aegean.json` at the recorded base. The command requires it to be a regular file in the commit, parses those committed bytes and uses that parsed policy for the confirmation, the budget and the prompts.
-`checkProject` reads the policy from the working tree; this slice does not change that for `prepare`.
+The project check and the frozen run read the same bounded policy blob. The project check also verifies the working file against the committed bytes.
 
 ### Prompts
 
@@ -239,11 +245,16 @@ The approved brief becomes the REQUEST, which the Scout treats as the task. A mo
 ### Module boundaries
 
 - `src/domain/definition.ts`: schemas, prompts, the brief renderer, the display-safety check, the stage rules, the ID format and the definition limits (three calls, five questions, the expiry). No I/O.
-- `src/application/definition.ts`: the five command functions, admission, the committed policy read and the record. It reuses `sourceContext`, `budgetedRole`, `requireSubscriptions`, `confirmHumanDecision`, `releaseIdentity` and `checkProject`. A confirmation function can be injected for synthetic tests, as in `decisionCoordinator`.
+- `src/application/definition.ts` owns the five commands, admission and the definition record. It uses the project check, the shared budget and the human confirmation control.
 - `src/adapters/human-decision.ts`: owns the decision action list as a runtime constant, with `define` added. `DecisionSchema` in `src/application/decisions.ts` uses that constant. A pilot decision cannot validate as a definition decision, because `assertDecision` checks the action.
 - `src/application/model-call.ts`: add `define` to the call role enumeration of the usage record.
 - `src/application/model-context.ts`: an optional commit argument for `sourceContext` and `scoutContext`.
-- `src/application/prepare.ts` and `src/cli.ts`: the optional expected digest and base, checked on the bytes read.
+- `src/adapters/project-policy.ts` reads the committed policy. The process adapter can return bounded stdout bytes for the digest.
+  The project check, frozen run and post-Builder check in `run-stages.ts` use the same policy byte limit.
+- `src/application/prepare.ts` checks the optional digest and base. It registers a requested run with `GitLedger.registerPrepared` in `src/adapters/ledger.ts`.
+  The ledger calls the local checkpoint writer before it pushes the ownership record. Execution later takes the repository permit.
+  Preparation and explicit recovery in `src/application/recovery.ts` can restore a legacy generation under the run lock.
+- `src/application/role-result.ts` claims and completes a new effect for each definition call. Ordinary runs can still read their saved effect on retry.
 - `src/application/guide.ts`: the "Describe your idea" route. If the file grows beyond about 450 lines, move the route to `src/application/guide-idea.ts`.
 - `src/domain/guide.ts` and `src/adapters/terminal.ts`: the `verbatim` method.
 - `src/application/cli-arguments.ts` and `src/cli.ts`: the command, its flags, the two new `prepare` flags, the host reservation and the diagnostic log.
@@ -259,7 +270,6 @@ The approved brief becomes the REQUEST, which the Scout treats as the task. A mo
 - A change to the shared usage settlement. If the reported model differs, the existing budget code writes the usage file and leaves the reservation duration open, as it does for a run. No definition limit uses the active time.
 - Return to the request step after Ctrl-C. Ctrl-C stops the guide, as it does today.
 - Exact leading and trailing white space in operator answers. The guide trims them, as it does for every text answer today.
-- A change to how `checkProject` reads the project policy for `prepare`.
 - Any claim about call speed. The usage records keep each duration; the live pass measures them.
 
 ## Assumptions and risks

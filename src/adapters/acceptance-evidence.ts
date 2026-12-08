@@ -7,7 +7,7 @@ import { z } from 'zod';
 import toolchain from '../../toolchain.json' with { type: 'json' };
 import { digest } from '../domain/digest.js';
 import { POLICY_IDENTITY, policyIdentityFor } from '../domain/workflow-policy.js';
-import { treeDigest } from './files.js';
+import { readBoundedFile, treeDigest } from './files.js';
 import { fileHash, releaseArtifacts } from './release-artifacts.js';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -51,20 +51,8 @@ type Receipt = z.infer<typeof Receipt>;
 export interface ObservedEvidence { reference: EvidenceReference; receipt: Receipt; report: Report }
 const limits = { receipt: 65_536, report: 262_144, manifest: 20_000_000, entries: 1000 };
 
-export async function readBoundedEvidenceFile(path: string, maximum = limits.report): Promise<Buffer> {
-  const before = await lstat(path);
-  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1) throw new Error('acceptance evidence must be an exclusive regular file, never a symlink');
-  if (before.size > maximum) throw new Error('acceptance evidence exceeds bounded file size');
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const info = await handle.stat();
-    if (!info.isFile() || info.nlink !== 1 || info.dev !== before.dev || info.ino !== before.ino || info.size !== before.size) throw new Error('acceptance evidence changed during read');
-    const bytes = Buffer.alloc(info.size); let offset = 0;
-    while (offset < bytes.length) { const result = await handle.read(bytes, offset, bytes.length - offset, offset); if (!result.bytesRead) throw new Error('acceptance evidence changed during read'); offset += result.bytesRead; }
-    const after = await handle.stat();
-    if ((await handle.read(Buffer.alloc(1), 0, 1, offset)).bytesRead || after.size !== info.size || after.nlink !== 1 || after.mtimeMs !== info.mtimeMs || after.ctimeMs !== info.ctimeMs) throw new Error('acceptance evidence changed during read');
-    return bytes;
-  } finally { await handle.close(); }
+export function readBoundedEvidenceFile(path: string, maximum = limits.report): Promise<Buffer> {
+  return readBoundedFile(path, maximum, { description: 'acceptance evidence' });
 }
 const jsonFile = async (path: string, maximum: number): Promise<unknown> => JSON.parse((await readBoundedEvidenceFile(path, maximum)).toString('utf8'));
 

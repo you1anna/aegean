@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { guide, type Guide } from '../src/application/guide.js';
+import { ProjectPreviewChanged } from '../src/application/definition.js';
 import { GuideStop, runChoices, checkFix, limitFault, LIMIT_FIELDS, REQUEST_TEMPLATE, requestTitle, type Choice, type GuideUi } from '../src/domain/guide.js';
 import { terminalUi, completePath, fileLink, openEditor, openPager, wrap } from '../src/adapters/terminal.js';
 import { brandLines, colourDepth, MARK_WIDTH, WORDMARK } from '../src/adapters/brand.js';
@@ -43,7 +44,7 @@ function scripted(answers: (string | ((choices: Choice<string>[]) => string))[])
 }
 const readiness = (overrides: Record<string, unknown> = {}) => ({ host, prerequisitesReady: true, fullWorkflowReady: false, operations: '/release/docs/OPERATIONS.md',
   checks: [{ name: 'node', ok: true, detail: 'v1' }, { name: 'host-config', ok: true, detail: 'configured' }, { name: 'release-acceptance', ok: false, detail: 'bootstrap' }], ...overrides });
-const projectCheck = { base: 'a'.repeat(40), project: { repository: 'fixture/project' }, agentContext: { files: [{ path: 'README.md', bytes: 10, required: true }], omitted: [], bytes: 10, limitBytes: 100 } };
+const projectCheck = { base: 'a'.repeat(40), project: { repository: 'fixture/project' }, agentContext: { digest: 'b'.repeat(64), files: [{ path: 'README.md', bytes: 10, required: true }], omitted: [], bytes: 10, limitBytes: 100 } };
 
 async function harness(answers: Parameters<typeof scripted>[0], respond: (args: string[], calls: string[][]) => unknown, options: { signal?: AbortSignal; now?: number; edit?: Guide['edit']; setup?: (state: string) => Promise<unknown> } = {}) {
   const state = await realpath(await mkdtemp(join(tmpdir(), 'aegean-guide-')));
@@ -271,6 +272,39 @@ function defineRespond(options: { questionsFail?: boolean } = {}) {
   return { respond, inputs };
 }
 
+test('a changed preview returns to project review before another definition can start', async () => {
+  for (const continueIdea of [false, true]) {
+    const fresh = { ...projectCheck, base: 'c'.repeat(40), agentContext: { ...projectCheck.agentContext, digest: 'd'.repeat(64),
+      files: [{ path: 'guide.ts', bytes: 20, required: true }] } };
+    let checks = 0, confirmed = false;
+    const choices: Parameters<typeof scripted>[0] = ['yes', 'idea', 'Print ok.', () => {
+      assert.equal(checks, 2); confirmed = continueIdea; return continueIdea ? 'yes' : 'stop';
+    }];
+    if (continueIdea) choices.push('idea', 'Print ok.', 'stop');
+    const h = await harness(choices, args => {
+      if (args[0] === 'doctor') return readiness();
+      if (args[0] === 'status') return { runs: [] };
+      if (args[0] === 'project') return ++checks === 1 ? projectCheck : fresh;
+      if (args[1] === 'start') {
+        if (args.at(-1) === projectCheck.agentContext.digest) return new ProjectPreviewChanged();
+        assert.equal(confirmed, true); assert.equal(args.at(-1), fresh.agentContext.digest);
+        return { id: definition };
+      }
+      assert.equal(confirmed, true); assert.equal(args[1], 'questions');
+      return new Error('synthetic provider unavailable');
+    });
+    try {
+      const expected = ['doctor', 'status', 'project check', 'define start', 'project check'];
+      if (continueIdea) expected.push('define start', 'define questions');
+      assert.deepEqual(h.calls.map(args => args.slice(0, 2).join(' ')), expected);
+      assert.match(h.text(), /guide\.ts  20 bytes/);
+      assert.equal(h.questions.filter(question => question === 'Is this the correct project and file list?').length, 2);
+      assert.deepEqual(await readdir(join(h.state, 'ideas')), []);
+      assert.deepEqual(h.unused, []);
+    } finally { await h.cleanup(); }
+  }
+});
+
 test('"Describe your idea" asks each question, shows the brief exactly and prepares the approved request', async () => {
   const d = defineRespond();
   let offered: string[] = [];
@@ -278,7 +312,7 @@ test('"Describe your idea" asks each question, shows the brief exactly and prepa
     choices => { offered = values(choices); return 'approve'; }, 'prepare', 'stop'], d.respond);
   try {
     assert.deepEqual(h.commands().filter(line => /^(define|prepare)/.test(line)).map(line => line.replace(/ \/\S+ideas\/\S+/, ' FILE')), [
-      'define start --idea FILE', `define questions --definition ${definition}`, `define brief --definition ${definition} --answers FILE`,
+      `define start --idea FILE --expect-context ${projectCheck.agentContext.digest}`, `define questions --definition ${definition}`, `define brief --definition ${definition} --answers FILE`,
       `define revise --definition ${definition} --correction FILE`, `define accept --definition ${definition} --revision 2 --digest ${digest(briefs[1]!)}`,
       `prepare --request /state/requests/idea-${definition}-r2.md --expect-digest ${digest(briefs[1]!)} --expect-base ${projectCheck.base}`,
     ]);
@@ -290,6 +324,21 @@ test('"Describe your idea" asks each question, shows the brief exactly and prepa
     assert.deepEqual(await readdir(join(h.state, 'ideas')), []);
     assert.equal((await stat(join(h.state, 'ideas'))).mode & 0o777, 0o700);
     assert.equal(h.unused.length, 0);
+  } finally { await h.cleanup(); }
+});
+
+test('an interrupted guide stops before it displays a completed brief for approval', async () => {
+  const controller = new AbortController(), d = defineRespond();
+  const h = await harness(['yes', 'idea', 'Print ok.', 'accept'], args => {
+    const result = d.respond(args);
+    if (args[0] === 'define' && args[1] === 'brief') controller.abort();
+    return result;
+  }, { signal: controller.signal });
+  try {
+    assert.deepEqual(h.outcome, { interrupted: true });
+    assert.equal(h.calls.at(-1)?.[1], 'brief');
+    assert.ok(!h.questions.includes('Do you approve this brief?'));
+    assert.ok(!h.text().includes('VERBATIM'));
   } finally { await h.cleanup(); }
 });
 
@@ -414,6 +463,11 @@ test('the terminal selects with arrow keys or a number, applies defaults and sto
   const t = terminal();
   t.keys('\x1b[B\r'); assert.equal(await t.ui.select('Which?', choices), 'b');
   t.keys('\x1b[A\r'); assert.equal(await t.ui.select('Which?', choices), 'c');
+  for (const columns of [40, 80]) {
+    const menu = terminal(undefined, {}, columns);
+    menu.keys('j\r'); assert.equal(await menu.ui.select('Which?', choices), 'b');
+    menu.keys('k\r'); assert.equal(await menu.ui.select('Which?', choices), 'c');
+  }
   t.keys('3'); t.keys('9'); t.keys('\r'); assert.equal(await t.ui.select('Which?', choices), 'c');
   assert.match(t.screen(), /2\. Second {2}\(a hint\)/); assert.match(t.screen(), /✔ Which\? Second/);
   t.keys('\r'); assert.equal(await t.ui.text('Calls', { initial: '12' }), '12');
@@ -433,7 +487,7 @@ test('a narrow menu shows the full question, choices, controls and selected answ
   const choices = [{ value: 'yes', label, hint }, { value: 'stop', label: 'Stop here' }];
   const selection = t.ui.select(question, choices, 'stop');
   const frame = t.screen().replace(/\s+/g, ' ');
-  assert.ok(frame.endsWith('Selected 2 '));
+  assert.ok(frame.endsWith('Current choice 2 '));
   // Capture the menu before the first key. The final answer cannot satisfy these checks.
   t.keys('\x1b[A\r');
   assert.equal(await selection, 'yes');
@@ -446,13 +500,18 @@ test('a narrow menu shows the full question, choices, controls and selected answ
 });
 
 test('a long task label leaves room for elapsed time in a narrow terminal', async () => {
-  const t = terminal(undefined, {}, 40);
   const label = 'Claude reads the project and writes the questions';
-  await t.ui.task(label, async () => {
-    assert.match(t.screen(), /⠋ Claude .* 0 s$/);
-    assert.ok(t.screen().trim().length < 40);
-  });
-  assert.ok(t.screen().includes(label), 'the completion line retains the full task label');
+  for (const columns of [40, 15, 5, 3, 1]) {
+    const t = terminal(undefined, {}, columns);
+    await t.ui.task(label, async () => {
+      const frame = t.screen().trim();
+      assert.ok(frame.length <= Math.max(1, columns - 1), `frame at ${columns} columns: ${frame}`);
+      if (columns >= 40) assert.match(frame, /^⠋ Claude /);
+      if (columns >= 5) assert.match(frame, /0 s$/);
+      else assert.ok(frame.length > 0);
+    });
+    assert.ok(t.screen().includes(label), 'the completion line retains the full task label');
+  }
 });
 
 test('menu redraws erase only their own rows, including on cancellation or input end', async () => {
@@ -460,7 +519,7 @@ test('menu redraws erase only their own rows, including on cancellation or input
   const complete = '✔ Which? Second\n';
   const title = '? Which?\n  1. First\n';
   for (const [columns, expected] of [
-    [40, title + '  2. Second\n  Up/Down or a number to move. Enter to\n  select. Ctrl-C to stop.\nSelected 2\n' + complete],
+    [40, title + '  2. Second\n  Up/Down or a number to move. Enter to\n  select. Ctrl-C to stop.\nCurrent choice 2\n' + complete],
     [80, title + '❯ 2. Second\n  Up/Down or a number to move. Enter to select. Ctrl-C to stop.\n' + complete],
   ] as const) {
     const t = terminal(undefined, {}, columns);
@@ -496,7 +555,7 @@ test('long paths and wide characters stay visible; a resize preserves the earlie
   t.keys('2\r');
   assert.equal(await wide, 'b');
   assert.ok(!t.raw().includes('\x1b[4A'), 'the narrow screen cannot erase the previous wide frame');
-  assert.match(t.screen().slice(beforeResize), /^\? Which\?\n  1\. First\n  2\. Second\n[\s\S]*Selected 2\n✔ Which\? Second\n$/);
+  assert.match(t.screen().slice(beforeResize), /^\? Which\?\n  1\. First\n  2\. Second\n[\s\S]*Current choice 2\n✔ Which\? Second\n$/);
 
   const narrow = terminal(undefined, {}, 40);
   const resized = narrow.ui.select('Which?', options, 'b');
@@ -505,7 +564,7 @@ test('long paths and wide characters stay visible; a resize preserves the earlie
   narrow.keys('1\r');
   assert.equal(await resized, 'a');
   const firstUpdate = narrow.raw().slice(beforeKey).split('\n')[0]!;
-  assert.equal(stripVTControlCharacters(firstUpdate), 'Selected 1');
+  assert.equal(stripVTControlCharacters(firstUpdate), 'Current choice 1');
   assert.doesNotMatch(firstUpdate, /\x1b\[\d+A/, 'a resize leaves the earlier list and indicator in scrollback');
   assert.ok(narrow.screen().endsWith('✔ Which? First\n'));
 
@@ -522,7 +581,7 @@ test('long paths and wide characters stay visible; a resize preserves the earlie
   for (const [question, hint] of [['Résumé?', 'short'], ['Which?', '例']] as const) {
     const term = terminal(undefined, {}, 80);
     const choice = term.ui.select(question, [{ value: 'a', label: 'One', hint }]);
-    assert.ok(term.screen().endsWith('Selected 1\n'));
+    assert.ok(term.screen().endsWith('Current choice 1\n'));
     term.keys('\r');
     await choice;
   }

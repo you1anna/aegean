@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -19,6 +19,23 @@ test('usage reservations cap calls before execution; confirmed replay does not c
   await budgetedRole(dir, 'scout-0', 100, 1, invoke);
   await assert.rejects(budgetedRole(dir, 'builder-0', 100, 1, invoke), /usage budget/);
   assert.equal(calls, 1); assert.equal((await budgetStatus(dir)).calls, 1);
+}));
+test('a definition requires an unused effect name and a new reservation', async () => fixture(async temporary => {
+  const dir = await realpath(temporary);
+  const budget = join(dir, 'model-budget.json'), empty = await readFile(budget);
+  const key = 'define-questions', usage = join(dir, 'usage', `${key}.json`);
+  await budgetedRole(dir, key, 100, 3, async () => result);
+  let calls = 0;
+  const invoke = async () => { calls++; return result; };
+  const define = () => invokeRole(dir, key, 100, 3, invoke, { ...call, role: 'define' });
+  await assert.rejects(define(), /reservation already exists/);
+  assert.equal((await budgetStatus(dir)).calls, 1);
+  await writeFile(budget, empty);
+  await rm(usage);
+  await assert.rejects(define(), /effect already exists/);
+  assert.equal(calls, 0);
+  assert.equal((await budgetStatus(dir)).calls, 0);
+  await assert.rejects(readFile(usage), /ENOENT/);
 }));
 test('uncertain and failed calls remain charged and concurrent reservations serialize', async () => fixture(async dir => {
   await assert.rejects(budgetedRole(dir, 'lost', 100, 2, async () => { throw new Error('lost response'); }), /lost response/);

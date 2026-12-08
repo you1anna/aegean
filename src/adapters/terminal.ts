@@ -12,6 +12,7 @@ import { brandLines } from './brand.js';
 
 type Input = Readable & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
 type Output = Writable & { isTTY?: boolean; columns?: number; rows?: number };
+const rowWidth = (output: Output) => Math.max(1, (output.columns || 80) - 1);
 interface Key { name?: string; ctrl?: boolean; sequence?: string }
 type Colour = Parameters<typeof styleText>[0];
 
@@ -100,7 +101,7 @@ function selectionMenu<T extends string>(output: Output, question: string, choic
   }));
   const controls = '  Up/Down or a number to move. Enter to select. Ctrl-C to stop.';
   const lines = [`? ${title}`, ...items.map(item => ` ${item.prefix}${item.label}${item.hint}`), controls];
-  const width = () => Math.max(1, (output.columns || 80) - 1);
+  const width = () => rowWidth(output);
   let columns = output.columns, rows = output.rows, drawn = 0;
   let compact = Boolean(columns && rows && lines.length < rows && lines.every(line => line.length < width() && /^[ -~]*$/.test(line)));
   let listed = false;
@@ -134,7 +135,7 @@ function selectionMenu<T extends string>(output: Output, question: string, choic
           output.write(lines.map(line => wrap(line, width())).join('\n') + '\n');
           listed = true;
         }
-        const number = String(index + 1), indicator = `Selected ${number}`;
+        const number = String(index + 1), indicator = `Current choice ${number}`;
         output.write(paint(['bold', 'cyan'], indicator.length <= width() ? indicator : number) + '\n');
         drawn = 1;
       }
@@ -219,8 +220,13 @@ export function terminalUi(input: Input = process.stdin, output: Output = proces
       // One write for each frame, over the old text, with the cursor hidden: an erased line or a moving cursor flickers.
       const clear = () => { output.write('\r\x1b[K'); };
       const draw = () => {
-        const elapsed = seconds();
-        output.write(`\x1b[?25l\r${frames[tick % frames.length]} ${fit(label, width() - elapsed.length - 3)} ${elapsed}\x1b[K`);
+        const elapsed = seconds(), frame = frames[tick % frames.length]!;
+        const width = rowWidth(output), labelRoom = width - elapsed.length - 3;
+        let line = frame;
+        if (labelRoom > 0) line = `${frame} ${fit(label, labelRoom)} ${elapsed}`;
+        else if (elapsed.length + 2 <= width) line = `${frame} ${elapsed}`;
+        else if (elapsed.length <= width) line = elapsed;
+        output.write(`\x1b[?25l\r${line}\x1b[K`);
       };
       const showCursor = () => { output.write('\x1b[?25h'); };
       process.once('exit', showCursor);

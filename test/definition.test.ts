@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { link, lstat, mkdir, readFile, readdir, rename, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, readFile, readdir, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -8,6 +8,8 @@ import { command } from '../src/adapters/process.js';
 import { digest } from '../src/domain/digest.js';
 import { POLICY } from '../src/domain/workflow-policy.js';
 import { contextFragment } from '../src/domain/context.js';
+import { scoutPrefix } from '../src/domain/scout.js';
+import { PROJECT_POLICY_BYTES } from '../src/adapters/project-policy.js';
 import { approvedRequest } from '../src/application/prepare.js';
 import { privateDirectory } from '../src/adapters/files.js';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
@@ -96,7 +98,7 @@ test('definition stages allow only the documented steps', () => {
 
 const url = (path: string) => JSON.stringify(pathToFileURL(path).href);
 /** `define start` with a scripted confirmation: an agent never answers the real prompt. */
-async function start(f: Fixture, idea: string, refuse = false) {
+async function start(f: Fixture, idea: string, refuse = false, expectedContext?: string) {
   const file = join(f.dir, `idea-${randomUUID()}.md`); await writeFile(file, idea, { mode: 0o600 });
   const script = `import {startDefinition} from ${url(join(f.root, 'dist/src/application/definition.js'))};
 import {digest} from ${url(join(f.root, 'dist/src/domain/digest.js'))};
@@ -107,7 +109,7 @@ const confirm = async (action, id, summary, artifact, actor, authenticate) => {
   ${refuse ? "throw new Error('Human decision cancelled; no authorization recorded');" : ''}
   return { schemaVersion: 1, id: randomUUID(), action, run: id, actor, binding: digest(JSON.stringify(artifact)), decidedAt: Date.now() };
 };
-console.log(JSON.stringify(await startDefinition(${JSON.stringify(f.root)}, process.cwd(), ${JSON.stringify(file)}, new AbortController().signal, { confirm, authenticate: async actor => actor, terminal: { input: tty(), output: tty() } })));`;
+console.log(JSON.stringify(await startDefinition(${JSON.stringify(f.root)}, process.cwd(), ${JSON.stringify(file)}, new AbortController().signal, { confirm, authenticate: async actor => actor, terminal: { input: tty(), output: tty() } }, ${JSON.stringify(expectedContext)})));`;
   return command(process.execPath, ['--input-type=module', '-e', script], { cwd: f.repo, env: f.env, timeoutMs: 120000 });
 }
 const ok = (result: { code: number; stderr: string }) => assert.equal(result.code, 0, result.stderr);
@@ -198,6 +200,21 @@ test('an idea becomes an approved request in at most three calls, and prepare ch
     assert.deepEqual(await readdir(join(f.state, 'requests')), [`idea-${started.id}-r2.md`]);
     assert.equal((await record(f, started.id)).stage, 'accepted');
     assert.deepEqual(json(await f.cli(accept)), accepted);
+    const folder = join(f.state, 'requests');
+    await chmod(folder, 0o755);
+    const shared = await f.cli(accept);
+    assert.notEqual(shared.code, 0); assert.match(shared.stderr, /private directory/);
+    await chmod(folder, 0o700);
+    await chmod(accepted.request, 0o640);
+    const wrongMode = await f.cli(accept);
+    assert.notEqual(wrongMode.code, 0); assert.match(wrongMode.stderr, /missing or changed/);
+    await chmod(accepted.request, 0o600);
+    const partial = join(folder, `.idea-${started.id}-r2.partial`);
+    await link(accepted.request, partial);
+    const extraName = await f.cli(accept);
+    assert.notEqual(extraName.code, 0); assert.match(extraName.stderr, /missing or changed/);
+    assert.equal((await stat(partial)).ino, info.ino);
+    await unlink(partial);
     // A repeat reports success only while the request still exists with the approved bytes.
     await rename(accepted.request, `${accepted.request}.aside`);
     const missing = await f.cli(accept); assert.notEqual(missing.code, 0); assert.match(missing.stderr, /missing or changed/);
@@ -293,7 +310,7 @@ test('a refused or unattended confirmation writes nothing, and a later change en
     // An input file that others can read is refused.
     const shared = join(f.dir, 'shared-answers.json'); await writeFile(shared, JSON.stringify({ schemaVersion: 1, answers: [] }), { mode: 0o644 });
     const open = await f.cli(['define', 'brief', '--definition', asked, '--answers', shared]);
-    assert.notEqual(open.code, 0); assert.match(open.stderr, /must be private/);
+    assert.notEqual(open.code, 0); assert.match(open.stderr, /shared-answers\.json.*must be private/);
 
     // A result that cannot be saved after a completed call ends the definition; it is not left in progress.
     const unsaved = json(await start(f, 'Print ok.')).id; json(await f.cli(['define', 'questions', '--definition', unsaved]));
@@ -426,11 +443,203 @@ test('acceptance never replaces or truncates another file, and finishes an inter
 
     // A failed flush of requests/ leaves acceptance unrecorded. A repeat flushes again, then records it.
     const unflushed = await drafted(f);
-    const failed = await acceptWith(f, unflushed.id, unflushed.draft.digest, "{ link, syncDirectory: async () => { throw new Error('synthetic flush failure'); } }");
+    const failed = await acceptWith(f, unflushed.id, unflushed.draft.digest, `{ link, syncDirectory: async path => {
+      if (path === ${JSON.stringify(requests)}) throw new Error('synthetic flush failure');
+      await syncDirectory(path);
+    } }`);
     assert.notEqual(failed.code, 0); assert.match(failed.stderr, /synthetic flush failure/); assert.equal((await record(f, unflushed.id)).stage, 'brief-1');
-    const flushed = json(await acceptWith(f, unflushed.id, unflushed.draft.digest, '{ link, syncDirectory }'));
+    const published = join(requests, `idea-${unflushed.id}-r1.md`);
+    const inode = (await lstat(published)).ino;
+    assert.equal(await readFile(published, 'utf8'), unflushed.draft.brief);
+    await assert.rejects(lstat(join(requests, `.idea-${unflushed.id}-r1.partial`)), /ENOENT/);
+    const retry = `{ link: async () => { throw new Error('unexpected second link'); }, syncDirectory: async path => {
+      await syncDirectory(path);
+      if (path === ${JSON.stringify(requests)}) await writeFile(${JSON.stringify(join(f.dir, 'flushed'))}, 'ok');
+    } }`;
+    const flushed = json(await acceptWith(f, unflushed.id, unflushed.draft.digest, retry));
+    assert.equal(await readFile(join(f.dir, 'flushed'), 'utf8'), 'ok');
+    assert.equal((await lstat(published)).ino, inode);
     assert.equal(await readFile(flushed.request, 'utf8'), unflushed.draft.brief); assert.equal((await record(f, unflushed.id)).stage, 'accepted');
     assert.equal((await defineCalls(f)).length, 16);
+  } finally { await f.cleanup(); }
+});
+
+test('a definition requires private folders for each model record before it calls Claude', async () => {
+  const f = await fixture({ prerequisitesOnly: true });
+  try {
+    const id = json(await start(f, 'Print ok.')).id;
+    for (const name of ['contexts', 'effects', 'usage']) {
+      const folder = join(f.state, 'definitions', id, name);
+      await mkdir(folder, { recursive: true, mode: 0o700 });
+      await chmod(folder, 0o755);
+      const result = await f.cli(['define', 'questions', '--definition', id]);
+      assert.notEqual(result.code, 0);
+      assert.match(result.stderr, /private directory/);
+      assert.equal((await record(f, id)).stage, 'authorised');
+      assert.deepEqual(await defineCalls(f), []);
+      await chmod(folder, 0o700);
+    }
+    assert.deepEqual(json(await f.cli(['define', 'questions', '--definition', id])).questions, questions);
+  } finally { await f.cleanup(); }
+});
+
+/** Run a call with faults confined to this fixture process. */
+async function callWith(f: Fixture, id: string, body: string) {
+  const script = `import {askQuestions, draftBrief} from ${url(join(f.root, 'dist/src/application/definition.js'))};
+import {DEFINITION_LIMITS} from ${url(join(f.root, 'dist/src/domain/definition.js'))};
+import fs from 'node:fs/promises'; import cp from 'node:child_process'; import {existsSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const root = ${JSON.stringify(f.root)}, id = ${JSON.stringify(id)}, dir = ${JSON.stringify(join(f.state, 'definitions', id))};
+const controller = new AbortController();
+const ask = () => askQuestions(root, process.cwd(), id, controller.signal);
+${body}`;
+  return command(process.execPath, ['--input-type=module', '-e', script], { cwd: f.repo, env: f.env, timeoutMs: 120000 });
+}
+
+test('a definition reconciles visible stage writes and records a terminal fault when the flush still fails', async () => {
+  const f = await fixture({ prerequisitesOnly: true });
+  try {
+    const pending = json(await start(f, 'Print ok.')).id;
+    const refused = await callWith(f, pending, `
+const rename = fs.rename;
+fs.rename = async (from, to) => {
+  if (to === dir + '/definition.json') throw new Error('synthetic rename failure');
+  return rename(from, to);
+};
+syncBuiltinESMExports();
+await ask();`);
+    assert.notEqual(refused.code, 0); assert.match(refused.stderr, /did not start.*remains at stage authorised/);
+    assert.equal((await record(f, pending)).stage, 'authorised');
+    assert.equal((await defineCalls(f)).length, 0);
+    assert.deepEqual(json(await f.cli(['define', 'questions', '--definition', pending])).questions, questions);
+    for (const outcome of ['saved', 'ended', 'locked']) {
+      const id = json(await start(f, 'Print ok.')).id;
+      const result = await callWith(f, id, `
+const counts = { asking: 0, questions: 0, ended: 0 };
+const open = fs.open;
+fs.open = async (...args) => {
+  const file = await open(...args);
+  if (args[0] === dir && args[1] === 'r') {
+    const {stage} = JSON.parse(await fs.readFile(dir + '/definition.json', 'utf8'));
+    if (Object.hasOwn(counts, stage) && counts[stage] < 2) {
+      counts[stage]++;
+      if (counts[stage] === 1 || (stage === 'questions' && ${outcome !== 'saved'}) || (stage === 'ended' && ${outcome === 'locked'})) {
+        file.sync = async () => { throw new Error('synthetic flush failure'); };
+      }
+    }
+  }
+  return file;
+};
+syncBuiltinESMExports();
+try { console.log(JSON.stringify(await ask())); } finally { console.error(JSON.stringify(counts)); }`);
+      assert.match(result.stderr, /"asking":2,"questions":2/);
+      const current = await record(f, id);
+      if (outcome !== 'saved') {
+        assert.notEqual(result.code, 0); assert.match(result.stderr, outcome === 'ended' ? /idea has ended/ : /idea stays locked/);
+        assert.deepEqual([current.stage, current.fault], ['ended', 'failed']);
+        const next = await f.cli(['define', 'brief', '--definition', id, '--answers', await answers(f)]);
+        assert.notEqual(next.code, 0); assert.match(next.stderr, outcome === 'ended' ? /stage ended/ : /in use by another process/);
+      } else {
+        assert.deepEqual(json(result).questions, questions); assert.equal(current.stage, 'questions');
+        assert.deepEqual(json(await f.cli(['define', 'questions', '--definition', id])).questions, questions);
+      }
+      const budget = JSON.parse(await readFile(join(f.state, 'definitions', id, 'model-budget.json'), 'utf8'));
+      assert.deepEqual(Object.keys(budget.reservations), ['define-questions']);
+      assert.ok(budget.reservations['define-questions'].consumed > 0);
+    }
+    assert.equal((await defineCalls(f)).length, 4);
+  } finally { await f.cleanup(); }
+});
+
+test('interruption and read errors after a durable save preserve the result for retry', async () => {
+  const f = await fixture({ prerequisitesOnly: true });
+  try {
+    for (const fault of ['interrupt', 'read']) {
+      const id = json(await start(f, 'Print ok.')).id;
+      const result = await callWith(f, id, `
+const open = fs.open;
+let flushes = 0, durable = false;
+fs.open = async (...args) => {
+  if (durable && args[0] === dir + '/questions.json') throw new Error('synthetic read error after save');
+  const file = await open(...args);
+  if (args[0] === dir && args[1] === 'r' && JSON.parse(await fs.readFile(dir + '/definition.json', 'utf8')).stage === 'questions') {
+    const sync = file.sync.bind(file);
+    file.sync = async () => {
+      if (${fault === 'read'} && ++flushes === 1) throw new Error('synthetic flush error');
+      await sync();
+      durable = true;
+      if (${fault === 'interrupt'}) controller.abort();
+    };
+  }
+  return file;
+};
+syncBuiltinESMExports();
+await ask();`);
+      assert.notEqual(result.code, 0);
+      const current = await record(f, id);
+      const output = await readFile(join(f.state, 'definitions', id, 'questions.json'));
+      assert.equal(current.stage, 'questions');
+      assert.equal(current.outputs['questions.json'], digest(output));
+      assert.match(result.stderr, fault === 'interrupt' ? /AbortError/ : /synthetic read error after save/);
+      assert.deepEqual(json(await f.cli(['define', 'questions', '--definition', id])).questions, questions);
+    }
+    assert.equal((await defineCalls(f)).length, 2);
+  } finally { await f.cleanup(); }
+});
+
+test('a definition distinguishes a provider timeout from cancellation after usage settlement', async () => {
+  const f = await fixture({ prerequisitesOnly: true });
+  try {
+    await f.scenario({ hangRole: 'define-questions' });
+    const slow = json(await start(f, 'Print ok.')).id;
+    const timeout = await callWith(f, slow, 'DEFINITION_LIMITS.callTimeoutMs = 1000; await ask();');
+    assert.notEqual(timeout.code, 0); assert.match(timeout.stderr, /call reached its time limit/);
+    const slowDir = join(f.state, 'definitions', slow);
+    const receipt = JSON.parse(await readFile(join(slowDir, 'effects/define-questions.json'), 'utf8'));
+    assert.equal(receipt.result.termination, 'timeout');
+    const charged = JSON.parse(await readFile(join(slowDir, 'model-budget.json'), 'utf8'));
+    assert.deepEqual(Object.keys(charged.reservations), ['define-questions']);
+    assert.ok(charged.reservations['define-questions'].allowance > 0);
+    assert.deepEqual(await readdir(join(slowDir, 'usage')), ['define-questions.json']);
+    const usage = JSON.parse(await readFile(join(slowDir, 'usage/define-questions.json'), 'utf8'));
+    assert.equal(usage.interrupted, true); assert.equal(usage.tokens.total, null);
+    assert.deepEqual([(await record(f, slow)).stage, (await record(f, slow)).fault], ['ended', 'interrupted']);
+
+    await f.scenario({});
+    const stopped = json(await start(f, 'Print ok.')).id;
+    json(await f.cli(['define', 'questions', '--definition', stopped]));
+    const answer = await answers(f);
+    const cancel = await callWith(f, stopped, `
+const spawn = cp.spawn;
+cp.spawn = (...args) => {
+  const child = spawn(...args);
+  if (args[0] === 'git' && args[1].includes('ls-tree') && existsSync(dir + '/usage/define-brief.json')) controller.abort();
+  return child;
+};
+syncBuiltinESMExports();
+await draftBrief(root, process.cwd(), id, ${JSON.stringify(answer)}, controller.signal);`);
+    assert.notEqual(cancel.code, 0); assert.match(cancel.stderr, /call was cancelled/);
+    const stoppedDir = join(f.state, 'definitions', stopped);
+    const settled = JSON.parse(await readFile(join(stoppedDir, 'model-budget.json'), 'utf8'));
+    assert.deepEqual(Object.keys(settled.reservations), ['define-questions', 'define-brief']);
+    assert.ok(settled.reservations['define-brief'].consumed > 0);
+    assert.deepEqual([(await record(f, stopped)).stage, (await record(f, stopped)).fault], ['ended', 'interrupted']);
+    await assert.rejects(stat(join(stoppedDir, 'brief-1.md')), /ENOENT/);
+    assert.equal((await defineCalls(f)).length, 3);
+  } finally { await f.cleanup(); }
+});
+
+test('brief and revise end an unfinished call before they read an input file', async () => {
+  const f = await fixture({ prerequisitesOnly: true });
+  try {
+    for (const [step, flag] of [['brief', '--answers'], ['revise', '--correction']] as const) {
+      const id = json(await start(f, 'Print ok.')).id, dir = join(f.state, 'definitions', id);
+      await writeFile(join(dir, 'definition.json'), JSON.stringify({ ...await record(f, id), stage: 'asking' }));
+      const result = await f.cli(['define', step, '--definition', id, flag, join(f.dir, 'missing')]);
+      assert.notEqual(result.code, 0); assert.match(result.stderr, /stopped during a call/);
+      assert.deepEqual([(await record(f, id)).stage, (await record(f, id)).fault], ['ended', 'abandoned']);
+    }
+    assert.equal((await defineCalls(f)).length, 0);
   } finally { await f.cleanup(); }
 });
 
@@ -461,12 +670,103 @@ test('a killed process keeps the lock and the charge; Ctrl-C ends the idea and r
   }
 });
 
+test('the confirmed preview limits the question call and expires when the project advances', async () => {
+  const f = await fixture({ prerequisitesOnly: true });
+  try {
+    const idea = 'Print ok.';
+    const project = JSON.parse(await readFile(join(f.repo, 'aegean.json'), 'utf8'));
+    const app = await readFile(join(f.repo, 'app.cjs'), 'utf8');
+    const overhead = 256 + Buffer.byteLength(contextFragment('app.cjs', app) + contextFragment('z.ts', ''));
+    const fileBytes = POLICY.models.roles.scout.inputBytes - Buffer.byteLength(scoutPrefix('', project)) - overhead + 1;
+    assert.ok(fileBytes > 0 && fileBytes + overhead + Buffer.byteLength(questionsPrompt(idea, project)) <= POLICY.models.roles.scout.inputBytes);
+    await writeFile(join(f.repo, 'z.ts'), 'z'.repeat(fileBytes));
+    await f.realGit(['add', 'z.ts']); await f.realGit(['commit', '-m', 'optional source']); await f.realGit(['push', 'origin', 'main']);
+    const { agentContext } = json(await f.cli(['project', 'check']));
+    assert.deepEqual(agentContext.omitted, ['z.ts']);
+    const { id } = json(await start(f, idea, false, agentContext.digest));
+    json(await f.cli(['define', 'questions', '--definition', id]));
+    const prompt = String((await defineCalls(f))[0]?.prompt);
+    assert.match(prompt, /FILE "app\.cjs"/); assert.doesNotMatch(prompt, /FILE "z\.ts"/);
+    const source = JSON.parse(await readFile(join(f.state, 'definitions', id, 'contexts', 'define-questions-source.json'), 'utf8'));
+    assert.deepEqual(source.omitted, ['z.ts']);
+    // Older records retain their saved results. Their confirmation has no file-list identity for a new call.
+    const authorityPath = join(f.state, 'definitions', id, 'authority.json');
+    const legacy = JSON.parse(await readFile(authorityPath, 'utf8'));
+    delete legacy.artifact.context;
+    legacy.decision.binding = digest(JSON.stringify(legacy.artifact));
+    await writeFile(authorityPath, JSON.stringify(legacy));
+    assert.deepEqual(json(await f.cli(['define', 'questions', '--definition', id])).questions, questions);
+    const unconfirmed = await f.cli(['define', 'brief', '--definition', id, '--answers', await answers(f)]);
+    assert.notEqual(unconfirmed.code, 0); assert.match(unconfirmed.stderr, /no confirmed file list/);
+    assert.equal((await record(f, id)).stage, 'questions');
+    assert.equal((await defineCalls(f)).length, 1);
+    await f.realGit(['commit', '--allow-empty', '-m', 'next revision']); await f.realGit(['push', 'origin', 'main']);
+    const stale = await start(f, idea, false, agentContext.digest);
+    assert.notEqual(stale.code, 0); assert.match(stale.stderr, /changed since the preview/);
+    assert.deepEqual(await readdir(join(f.state, 'definitions')), [id]);
+  } finally { await f.cleanup(); }
+});
+
+test('a local commit during the final remote check stops the definition before launch', async () => {
+  const f = await fixture({ prerequisitesOnly: true });
+  try {
+    const { id, base } = json(await start(f, 'Print ok.'));
+    const shim = join(f.home, 'bin', 'git');
+    await rename(shim, shim + '-previous');
+    await writeFile(shim, [
+      '#!/bin/sh',
+      'case "$*" in',
+      '  *"ls-remote origin refs/heads/main")',
+      '    "$0-previous" "$@" || exit $?',
+      `    if test -f "$HOME/.local/state/aegean/definitions/${id}/effects/define-questions.json"; then`,
+      '      "$0-previous" commit --quiet --allow-empty -m "next local revision" || exit $?',
+      '    fi',
+      '    exit 0 ;;',
+      'esac',
+      'exec "$0-previous" "$@"',
+    ].join('\n') + '\n', { mode: 0o755 });
+    const stopped = await f.cli(['define', 'questions', '--definition', id]);
+    assert.notEqual(stopped.code, 0); assert.match(stopped.stderr, /project base changed during the check/);
+    assert.notEqual(await f.realGit(['rev-parse', 'HEAD']), base);
+    assert.equal((await defineCalls(f)).length, 0);
+  } finally { await f.cleanup(); }
+});
+
+test('the committed policy has a byte-exact identity and a 65536-byte limit before confirmation', async () => {
+  const f = await fixture({ prerequisitesOnly: true });
+  try {
+    const path = join(f.repo, 'aegean.json');
+    const project = JSON.parse(await readFile(path, 'utf8'));
+    project.checks.push(['node', 'café']);
+    const jsonBytes = Buffer.from(JSON.stringify(project));
+    const exact = Buffer.concat([jsonBytes, Buffer.alloc(PROJECT_POLICY_BYTES - jsonBytes.length, ' ')]);
+    async function commitPolicy(bytes: Buffer) {
+      await writeFile(path, bytes);
+      await f.realGit(['commit', '-am', 'policy']); await f.realGit(['push', 'origin', 'main']);
+    }
+    await commitPolicy(exact);
+    const checked = json(await f.cli(['project', 'check']));
+    assert.equal(checked.projectPolicy, digest(exact));
+    const { id } = json(await start(f, 'Print ok.', false, checked.agentContext.digest));
+    assert.equal((await record(f, id)).projectPolicy, digest(exact));
+    await commitPolicy(Buffer.concat([exact, Buffer.from(' ')]));
+    const tooLarge = await start(f, 'Print ok.', true);
+    assert.notEqual(tooLarge.code, 0); assert.match(tooLarge.stderr, /policy exceeds 65536 bytes/);
+    const invalid = Buffer.from(jsonBytes); invalid[invalid.indexOf(Buffer.from('é'))] = 0xff;
+    await commitPolicy(invalid);
+    const invalidText = await start(f, 'Print ok.', true);
+    assert.notEqual(invalidText.code, 0); assert.match(invalidText.stderr, /policy is not valid UTF-8/);
+    assert.deepEqual(await readdir(join(f.state, 'definitions')), [id]);
+    assert.equal((await defineCalls(f)).length, 0);
+  } finally { await f.cleanup(); }
+});
+
 test('a prompt that does not fit the call ends the definition before the call', async () => {
   const f = await fixture({ prerequisitesOnly: true });
   try {
-    // The README fills the questions prompt exactly; five long answers then cannot fit the brief prompt.
+    // The README fits the confirmed preview and the questions; five long answers then cannot fit the brief.
     const project = JSON.parse(await readFile(join(f.repo, 'aegean.json'), 'utf8'));
-    const room = POLICY.models.roles.scout.inputBytes - Buffer.byteLength(questionsPrompt('Print ok.', project)) - 256 - Buffer.byteLength(contextFragment('README.md', '')) - 16;
+    const room = POLICY.models.roles.scout.inputBytes - Buffer.byteLength(scoutPrefix('', project)) - 256 - Buffer.byteLength(contextFragment('README.md', '')) - 16;
     await writeFile(join(f.repo, 'README.md'), 'r'.repeat(room));
     await f.realGit(['add', 'README.md']); await f.realGit(['commit', '-m', 'readme']); await f.realGit(['push', 'origin', 'main']);
     const five = Array.from({ length: 5 }, (_, n) => ({ question: `Question ${n}?`, recommendation: 'ok', reason: 'r' }));

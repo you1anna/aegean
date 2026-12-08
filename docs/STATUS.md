@@ -35,13 +35,17 @@ The approved brief becomes a saved request. `prepare` checks its exact bytes and
 Independent plan review: six rounds with Codex. The sixth round found three defects in acceptance, and the plan corrects them. No round approved the final plan.
 Checks with the pinned Node runtime: `npm run check` and `npm test` passed, with 280 TypeScript tests and 26 script tests. `npm ci` did not run, because the dependencies did not change.
 In each of the three fix rounds, each new guard was removed in turn, and a test failed each time. Some guards changed in a later round; the final suite tests them.
-Two fresh Codex inspections of the code found faults, and the fixes have tests. The fixes after the second inspection have no independent inspection.
+Two initial Codex inspections found faults in the code. The branch includes fixes and regression tests from both rounds.
 The operator installed and qualified the branch release on the primary host. The [pilot note](PILOT-NOTES.md#idea-pass-01--pilot-project--8-december-2026) records the live result.
 The trial covered questions, the first brief and approval. Corrections, failed calls and preparation from that brief have only synthetic coverage.
 The branch also fixes clipped menus and elapsed time on narrow terminals. A 40-column terminal check passed for the menu fix.
-Type checks and all 310 tests passed for the display fixes. All 42 tests in the two affected files passed again with the final assertions.
-Independent inspection led to changes in the documentation and tests. A second inspection ended before a verdict on those edits.
-The installed release predates these display fixes. The branch still needs human review before merge.
+On Node 26.12.1, `npm ci`, `npm run check` and `npm test` passed on the pilot follow-up. The suite passed all 310 tests.
+All 42 tests in the two affected files also passed with the final assertions. The documentation link check and `git diff --check` passed.
+Claude later approved the pilot follow-up and suggested clearer choice text, tests for keyboard navigation and narrower spinner output.
+A fresh Codex inspection of the feature found faults in call admission, private records, interruption, preparation and command arguments.
+Claude inspected those fixes and requested a change to cancellation after a successful save, plus guide, CLI and documentation corrections.
+The final fixes and their test results are in [PR #6](https://github.com/you1anna/aegean/pull/6).
+The installed pilot release predates these fixes. The branch still needs human review before merge.
 
 ## 5 December 2026: Next step is one complete run
 

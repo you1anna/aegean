@@ -13,6 +13,7 @@ import { reconcileVerifierResource } from './verifier-recovery.js';
 import { reconcileBuilder } from './builder.js';
 import { acquireRunPermit, reconcilePermitIntent, releaseQuiescentPermits } from './ownership.js';
 import { RUN_ID } from '../domain/run.js';
+import { restorePreparationGeneration } from './prepare.js';
 
 export async function recover(id: string, confirmedStopped: boolean, root: string): Promise<unknown> {
   if (!RUN_ID.test(id) || !confirmedStopped) throw new Error('recovery requires a valid run and --confirm-stopped after inspecting its child processes');
@@ -38,6 +39,7 @@ export async function recover(id: string, confirmedStopped: boolean, root: strin
       if (run.host !== host.host) throw new Error('foreign run ownership; recovery refused');
       await recoverBudgetLock(dir);
       if (!['archived','cancelled','escalated'].includes(run.state)) {
+        if (local.generation===0) await restorePreparationGeneration(dir,local,state,host.host);
         assertOwned(state, id, host.host, local.generation, false);
         await acquireRunPermit(ledger, dir, local, host.host);
         await reconcileVerifierResource(dir);

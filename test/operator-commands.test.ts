@@ -4,9 +4,11 @@ import {mkdtemp,rm,readFile,writeFile,readdir,stat,symlink,mkdir,realpath} from 
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {parsePilotLimits} from '../src/domain/pilot-limits.js';
-import {validateArguments} from '../src/application/cli-arguments.js';
+import {parseArguments,validateArguments} from '../src/application/cli-arguments.js';
 import {reserveHost,recoverHostActivities,hostActivities} from '../src/adapters/host-activity.js';
 import {OperatorLog} from '../src/adapters/operator-log.js';
+import {GitLedger} from '../src/adapters/ledger.js';
+import {executionLock} from '../src/adapters/run-lock.js';
 import {fixture} from './helpers/coordinator.js';
 const limits={schemaVersion:1,expiresInMinutes:120,maxModelCalls:12,activeMinutes:60,maxRepairs:2,maxRevisions:2};
 test('project check refuses a verifier command that is also a project check, before a run or a model call', async () => {
@@ -26,6 +28,33 @@ test('limits enforce shared bounds and reject malformed input',()=>{
 test('CLI rejects duplicate, unknown and mixed options before effects',()=>{
   for(const args of [['prepare','--request','a','--request','b'],['authorize-pilot','--limits','a','--active-minutes','1'],['verifier','start','--force'],['info','--oops'],['resume','extra']])assert.throws(()=>validateArguments(args));
   assert.match(validateArguments(['prepare','--help'])!,/--request/);assert.equal(validateArguments(['doctor','--require','prerequisites']),undefined);
+});
+test('define validates options and identifiers before side effects in either JSON position',async()=>{
+  const f=await fixture();
+  try {
+    for(const args of [
+      ['define'],['define','--json'],['define','--definition','invalid','questions'],
+      ['define','--idea','unused','start'],['define','unknown'],['define','toString'],
+    ]) {
+      const result=await f.cli(args);assert.notEqual(result.code,0);
+      const failure=JSON.parse(result.stderr);
+      assert.match(failure.error,/Usage: aegean define/);
+      assert.match(failure.recovery,/aegean status/);
+    }
+    assert.match((await f.cli(['define','--json','--help'])).stdout,/Usage: aegean define/);
+    for(const prefix of [['define','--json','questions'],['define','questions','--json']]) {
+      const validId='def-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+      assert.deepEqual(parseArguments([...prefix,'--definition',validId]),{args:['define','questions','--definition',validId],help:undefined});
+      const invalid=await f.cli([...prefix,'--definition','invalid']);
+      assert.notEqual(invalid.code,0);
+      assert.match(JSON.parse(invalid.stderr).error,/invalid definition identifier/);
+      const extra=await f.cli([...prefix,'--definition','invalid','--answers','unused']);
+      assert.notEqual(extra.code,0);
+      assert.match(JSON.parse(extra.stderr).error,/needs exactly --definition/);
+    }
+    await assert.rejects(readdir(join(f.home,'Library/Logs/aegean')),/ENOENT/);
+    await assert.rejects(readdir(join(f.state,'host-activity')),/ENOENT/);
+  } finally { await f.cleanup(); }
 });
 test('host transition excludes execution and retained activity requires explicit recovery',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'aegean-host-'));
@@ -73,13 +102,69 @@ test('unavailable private log rejects before run allocation',async()=>{
     const result=await f.cli(['prepare','--request',join(f.dir,'request.md')]);assert.notEqual(result.code,0);assert.match(result.stderr,/unsafe|symlink/);assert.deepEqual((await f.ledger()).runs,{});
   }finally{await f.cleanup();}
 });
-test('prepare reconciles an exact acquired run after lost local generation confirmation',async()=>{
+test('prepare restores a legacy generation only after a concurrent execution stops',async()=>{
   const f=await fixture({prerequisitesOnly:true});try{
     const args=['prepare','--request',join(f.dir,'request.md')];const first=await f.cli(args);assert.equal(first.code,0,first.stderr);
-    const local=await f.local();local.generation=0;await writeFile(join(f.state,'runs',local.id,'run.json'),JSON.stringify(local));
+    const local=await f.local(),dir=join(f.state,'runs',local.id);
+    const markers=join(f.state,'preparations'),intentPath=join(markers,(await readdir(markers))[0]!,'intent.json');
+    const {id,key,pid,createdAt,run}=JSON.parse(await readFile(intentPath,'utf8'));
+    await writeFile(intentPath,JSON.stringify({id,key,pid,createdAt,run}));
+    local.generation=0;await writeFile(join(dir,'run.json'),JSON.stringify(local));
+    const held=await new GitLedger(f.control).update(state=>{
+      state.repositories[run.repository.toLowerCase()]=state.owners[id]!;
+      return state;
+    });
+    const unlock=await executionLock(dir);
+    try {
+      const active=await f.cli(args);assert.notEqual(active.code,0);assert.match(active.stderr,/already executing/);
+      assert.equal((await f.local()).generation,0);assert.deepEqual(await f.ledger(),held);
+    } finally { await unlock(); }
     const second=await f.cli(args);assert.equal(second.code,0,second.stderr);assert.equal(JSON.parse(second.stdout).id,local.id);
-    assert.ok((await f.local()).generation>0);assert.equal(Object.keys((await f.ledger()).runs).length,1);
+    assert.equal((await f.local()).generation,held.owners[id]!.generation);assert.equal(Object.keys((await f.ledger()).runs).length,1);
+    assert.deepEqual((await f.ledger()).repositories,{});
+    // An interrupted retry can leave its execution lock before it restores run.json.
+    await writeFile(join(dir,'run.json'),JSON.stringify(local));
+    await mkdir(join(dir,'executing'));
+    await writeFile(join(dir,'executing','owner.json'),JSON.stringify({pid}));
+    const recovered=await f.cli(['recover','--run',id,'--confirm-stopped']);
+    assert.equal(recovered.code,0,recovered.stderr);
+    assert.ok((await f.local()).generation>0);
+    assert.deepEqual((await f.ledger()).repositories,{});
   }finally{await f.cleanup();}
+});
+test('a legacy preparation with a retained permit requires recovery and leaves a concurrent execution alone',async()=>{
+  const f=await fixture({prerequisitesOnly:true});
+  try {
+    const args=['prepare','--request',join(f.dir,'request.md')];
+    const first=await f.cli(args);assert.equal(first.code,0,first.stderr);
+    const local=await f.local(),dir=join(f.state,'runs',local.id);
+    const ledger=new GitLedger(f.control);
+    const host=(await f.current()).host;
+    const active=await ledger.resumeOwned(local.id,host,local.generation);
+    await writeFile(join(dir,'run.json'),JSON.stringify({...local,generation:active.owners[local.id]!.generation}));
+    const repeatedNew=await f.cli(args);
+    assert.equal(repeatedNew.code,0,repeatedNew.stderr);
+    assert.equal(JSON.parse(repeatedNew.stdout).reused,true);
+    assert.deepEqual(await f.ledger(),active);
+    const markers=join(f.state,'preparations');
+    const intentPath=join(markers,(await readdir(markers))[0]!,'intent.json');
+    const {id,key,pid,createdAt,run}=JSON.parse(await readFile(intentPath,'utf8'));
+    await writeFile(intentPath,JSON.stringify({id,key,pid,createdAt,run}));
+    const unlock=await executionLock(dir);
+    try {
+      const retry=await f.cli(args);assert.notEqual(retry.code,0);
+      assert.match(retry.stderr,/repository permit.*recover/);
+      assert.deepEqual(await f.ledger(),active);
+    } finally { await unlock(); }
+    const stopped=await f.cli(args);assert.notEqual(stopped.code,0);
+    assert.match(stopped.stderr,/repository permit.*recover/);
+    const recovered=await f.cli(['recover','--run',id,'--confirm-stopped']);
+    assert.equal(recovered.code,0,recovered.stderr);
+    assert.deepEqual((await f.ledger()).repositories,{});
+    const repeated=await f.cli(args);assert.equal(repeated.code,0,repeated.stderr);
+    assert.equal(JSON.parse(repeated.stdout).id,id);
+    assert.deepEqual(await f.runDirs(),[id]);
+  } finally { await f.cleanup(); }
 });
 test('host lifecycle preserves context and retains uncertain transition until explicit recovery',async()=>{
   const f=await fixture();try{

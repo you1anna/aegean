@@ -369,7 +369,8 @@ The route needs passing prerequisite evidence for this host and release, as a pi
 1. In the request step of the guide, select "Describe your idea".
 2. Type the idea in one line of 1 to 1000 characters.
 3. Read the authorisation. Then type the confirmation yourself.
-   It allows up to 3 Claude calls for this idea, for 4 hours. It binds the host, the repository, the base commit, the committed project policy, the idea and the installed release.
+   It allows up to 3 Claude calls for this idea, for 4 hours. It records the host, repository, base commit, project policy, idea and release.
+   It also records the list of committed files that the calls can read. If the preview changes, review the project again.
 4. Answer each question. The guide shows a recommended answer and the reason for each question.
    Select "Accept the recommendation", or select "Give my own answer" and type one line.
 5. Read the brief. The guide shows the exact text that becomes the request.
@@ -403,8 +404,10 @@ aegean prepare --request FILE --expect-digest HEX --expect-base SHA
 
 Give each input as a private file (mode 0600). Aegean refuses a file that other users can read. The idea and the correction are one line of text.
 The answers file is JSON, with one answer for each saved question, in sequence: `{"schemaVersion":1,"answers":[{"answer":"ok","recommended":true}]}`.
-`define start` needs an interactive terminal for the confirmation.
-If you repeat a command with the same input, it returns the saved result and makes no call. Run each command in the project folder of the idea.
+`define start` needs an interactive terminal. Each start needs a new confirmation.
+Before acceptance, you can repeat a successful question, brief or revision step with the same input to read its saved result.
+After acceptance, you can repeat `define accept` with the same revision and digest to check the saved request.
+Run each command in the project folder of the idea. If an earlier confirmation lacks the file list, start a new idea for further calls.
 
 Aegean keeps each idea in `~/.local/state/aegean/definitions/def-<ID>/`.
 The folder holds the idea, the confirmation, the questions, the answers, the correction, each brief and the usage records.
@@ -460,6 +463,8 @@ aegean prepare --request /absolute/path/to/request.md
 ```
 
 The result contains the run ID. Repeated preparation returns the existing unfinished run or a specific recovery conflict.
+An older preparation can still hold a repository permit. If Aegean reports this conflict, inspect the run and its processes.
+After the owner stops, follow the [recovery procedure](#recovery).
 Use that ID and your reviewed limits file:
 
 ```sh

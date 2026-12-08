@@ -10,7 +10,7 @@ import { inputFile } from './definition.js';
 type Mode = { label: string; echo?: boolean } | 'terminal';
 /** Runs one installed command, as the guide does. Undefined means that the command failed and the guide showed why. */
 export type RunCommand = <T>(args: string[], mode: Mode) => Promise<T | undefined>;
-export interface IdeaRoute { ui: GuideUi; run: RunCommand; state: string }
+export interface IdeaRoute { ui: GuideUi; run: RunCommand; state: string; signal: AbortSignal; expectedContext: string }
 export interface ApprovedRequest { request: string; digest: string; base: string; prepare: boolean }
 
 interface Started { id: string; base: string; expiresAt: string }
@@ -26,7 +26,10 @@ export function lineFault(value: string): string | undefined {
 /** Passes operator text to a command as a private file, never as an argument, and deletes the file afterwards. */
 async function withInput<T>(r: IdeaRoute, name: string, text: string, body: (path: string) => Promise<T>): Promise<T> {
   const path = await inputFile(r.state, name, text);
-  try { return await body(path); } finally { await rm(path, { force: true }); }
+  let result: T;
+  try { result = await body(path); } finally { await rm(path, { force: true }); }
+  if (r.signal.aborted) throw new GuideStop(true);
+  return result;
 }
 
 /** The command has shown its error and the recovery hint. The error says whether the idea ended; the guide does not continue it. */
@@ -44,7 +47,7 @@ export async function describeIdea(r: IdeaRoute): Promise<ApprovedRequest | unde
   ui.say(`Describe the change in a sentence or two. Aegean asks at most ${DEFINITION_LIMITS.maxQuestions} questions, then writes a short brief for you to approve.`);
   const idea = await ui.text('Your idea', { validate: lineFault });
   ui.note(`Aegean now shows the authorisation for up to ${DEFINITION_LIMITS.maxModelCalls} Claude calls. Read it. Type the confirmation yourself.`);
-  const started = await withInput(r, 'idea', idea, path => r.run<Started>(['define', 'start', '--idea', path], 'terminal'));
+  const started = await withInput(r, 'idea', idea, path => r.run<Started>(['define', 'start', '--idea', path, '--expect-context', r.expectedContext], 'terminal'));
   if (!started) return undefined;
   const id = started.id;
   const asked = await r.run<Asked>(['define', 'questions', '--definition', id], { label: 'Claude reads the project and writes the questions' });

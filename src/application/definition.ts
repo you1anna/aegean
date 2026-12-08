@@ -1,20 +1,19 @@
 import { basename, join, resolve } from 'node:path';
-import { constants } from 'node:fs';
-import { link, lstat, mkdir, open, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, open, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { Readable, Writable } from 'node:stream';
 import { z } from 'zod';
 import toolchain from '../../toolchain.json' with { type: 'json' };
 import { identityShape, readBoundedEvidenceFile } from '../adapters/acceptance-evidence.js';
 import { acceptedPrerequisites } from '../adapters/acceptance.js';
-import { atomicJson, privateDirectory, syncDirectory } from '../adapters/files.js';
+import { atomicJson, privateDirectory, readBoundedFile, syncDirectory } from '../adapters/files.js';
 import { executionLock } from '../adapters/run-lock.js';
-import { candidateGit, candidateGitChecked } from '../adapters/candidate-git.js';
 import { claudeRole, claudeText, parseJsonAnswer } from '../adapters/agents.js';
 import { confirmHumanDecision, assertDecision, type HumanDecision } from '../adapters/human-decision.js';
 import { authenticatedApprover } from '../adapters/github.js';
 import type { Result } from '../adapters/process.js';
-import { ProjectSchema, type Approver, type Project } from '../domain/config.js';
+import type { Approver } from '../domain/config.js';
 import { digest, identity } from '../domain/digest.js';
 import { POLICY } from '../domain/workflow-policy.js';
 import {
@@ -23,10 +22,9 @@ import {
   type Answers, type CallCommand, type Fault, type Questions,
 } from '../domain/definition.js';
 import { DecisionSchema } from './decisions.js';
-import { checkProject } from './project-check.js';
+import { agentContext, checkProject } from './project-check.js';
 import { binaries, hostConfig, requireSubscriptions, stateRoot } from './runtime.js';
 import { budgetedRole, initializeBudget } from './usage-budget.js';
-import { recordContext } from './run-session.js';
 import { scoutContext, sourceContext } from './model-context.js';
 
 // Slice 1 of the guided specification: the `aegean define` command. openspec/changes/guided-specification/slice-1-plan.md owns the behaviour.
@@ -36,7 +34,7 @@ const commit = z.string().regex(/^[a-f0-9]{40}$/);
 const time = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const AuthorityArtifact = z.object({
   schemaVersion: z.literal(1), kind: z.literal('definition'), host: z.string().uuid(), definition: z.string().regex(DEFINITION_ID), repository: z.string(),
-  base: commit, projectPolicy: hash, idea: hash, release: z.object(identityShape).strict(), maxModelCalls: z.literal(DEFINITION_LIMITS.maxModelCalls), expiresAt: time,
+  base: commit, projectPolicy: hash, context: hash.optional(), idea: hash, release: z.object(identityShape).strict(), maxModelCalls: z.literal(DEFINITION_LIMITS.maxModelCalls), expiresAt: time,
 }).strict();
 type AuthorityArtifact = z.infer<typeof AuthorityArtifact>;
 const AuthorityRecord = z.object({ artifact: AuthorityArtifact, decision: DecisionSchema }).strict();
@@ -60,6 +58,10 @@ const INPUT_BYTES = 16_384;
 /** A call outcome that ends the definition with a known fault. */
 class CallFault extends Error { constructor(readonly fault: Fault, message: string) { super(message); } }
 
+export class ProjectPreviewChanged extends Error {
+  constructor() { super('the project or file list changed since the preview. Review the project and file list again'); }
+}
+
 /** The facts that an authority binds, read now. The committed policy at the base owns the project settings. */
 async function currentFacts(root: string, repo: string, signal: AbortSignal) {
   const host = (await hostConfig()).host;
@@ -68,26 +70,19 @@ async function currentFacts(root: string, repo: string, signal: AbortSignal) {
   const release = z.object(identityShape).parse(gate);
   // The project check comes last, so that the base is as recent as possible at the launch.
   const checked = await checkProject(repo, signal);
-  const entry = await candidateGitChecked(['ls-tree', checked.base, '--', 'aegean.json'], { cwd: checked.repo, signal });
-  if (!/^100(644|755) blob [a-f0-9]{40}\taegean\.json$/.test(entry)) throw new Error('the committed aegean.json must be a regular file');
-  const shown = await candidateGit(['show', `${checked.base}:aegean.json`], { cwd: checked.repo, signal });
-  if (shown.code !== 0 || shown.interrupted) throw new Error('cannot read the committed project policy');
-  if (digest(shown.stdout) !== checked.projectPolicy) throw new Error('the committed project policy changed during the check');
-  const project = ProjectSchema.parse(JSON.parse(shown.stdout));
-  if (!project.modelExecution || project.modelExecution.budget.enforcement !== 'monitored') throw new Error('modelExecution requires an explicit monitored token budget');
-  return { repo: checked.repo, base: checked.base, projectPolicy: checked.projectPolicy, project: project as Project & { modelExecution: NonNullable<Project['modelExecution']> }, host, release };
+  return { ...checked, host, release, signal };
 }
-type Facts = Awaited<ReturnType<typeof currentFacts>>;
+type ProjectFacts = Awaited<ReturnType<typeof currentFacts>>;
+type Facts = ProjectFacts & { context: string };
 
 /** One builder for the artifact, so that the key order and the binding are the same at start and at each call. */
 function authorityArtifact(facts: Facts, id: string, idea: string, expiresAt: number): AuthorityArtifact {
-  return AuthorityArtifact.parse({ schemaVersion: 1, kind: 'definition', host: facts.host, definition: id, repository: facts.project.repository, base: facts.base, projectPolicy: facts.projectPolicy, idea, release: facts.release, maxModelCalls: DEFINITION_LIMITS.maxModelCalls, expiresAt });
+  return AuthorityArtifact.parse({ schemaVersion: 1, kind: 'definition', host: facts.host, definition: id, repository: facts.project.repository, base: facts.base, projectPolicy: facts.projectPolicy, context: facts.context, idea, release: facts.release, maxModelCalls: DEFINITION_LIMITS.maxModelCalls, expiresAt });
 }
 
 /** Reads one private operator file. The text never appears in an error. */
 async function operatorFile(path: string): Promise<string> {
-  if (((await lstat(path)).mode & 0o077) !== 0) throw new Error('the input file must be private (mode 0600)');
-  const bytes = await readBoundedEvidenceFile(path, INPUT_BYTES);
+  const bytes = await readBoundedFile(path, INPUT_BYTES, { access: 'owner-only' });
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
   catch { throw new Error('the input file is not valid UTF-8'); }
 }
@@ -139,12 +134,29 @@ async function readBound(path: string, expected: string | undefined, name: strin
 }
 const readOutput = async (dir: string, record: DefinitionRecord, name: Output) => (await readBound(join(dir, name), record.outputs[name], name)).text;
 
+async function prepareDefinitionDirectories(dir: string): Promise<void> {
+  for (const name of ['contexts', 'effects', 'usage']) await privateDirectory(join(dir, name), true);
+}
+
 async function withLock<T>(dir: string, body: () => Promise<T>): Promise<T> {
   const release = await executionLock(dir).catch(() => { throw new Error('this idea is in use by another process, or a process stopped during a call. Start a new idea'); });
-  try { return await body(); } finally { await release(); }
+  let retain = false;
+  try { return await body(); }
+  catch (error) { retain = error instanceof UncertainStage; throw error; }
+  finally { if (!retain) await release(); }
+}
+class UncertainStage extends Error {}
+/** A failed directory flush can leave the renamed record visible. Verify it and retry the flush under the lock. */
+async function writeCallStage(dir: string, record: DefinitionRecord): Promise<'saved' | 'reconciled'> {
+  try { await writeRecord(dir, record); return 'saved'; }
+  catch (error) {
+    if (!isDeepStrictEqual(await readRecord(dir, record.id), record)) throw error;
+    await syncDirectory(dir);
+    return 'reconciled';
+  }
 }
 async function end(dir: string, record: DefinitionRecord, fault: Fault): Promise<void> {
-  await writeRecord(dir, { ...record, stage: nextStage(record.stage, { kind: 'fault' }), fault });
+  await writeCallStage(dir, { ...record, stage: nextStage(record.stage, { kind: 'fault' }), fault });
 }
 
 export interface DefineEdges {
@@ -155,17 +167,20 @@ export interface DefineEdges {
 const productionEdges = (): DefineEdges => ({ confirm: confirmHumanDecision, authenticate: authenticatedApprover, terminal: { input: process.stdin, output: process.stdout } });
 
 /** `define start`: the typed confirmation of up to three calls for one idea. Nothing is written before the confirmation. */
-export async function startDefinition(root: string, cwd: string, ideaPath: string, signal: AbortSignal, edges: DefineEdges = productionEdges()) {
+export async function startDefinition(root: string, cwd: string, ideaPath: string, signal: AbortSignal, edges: DefineEdges = productionEdges(), expectedContext?: string) {
   if (!edges.terminal.input.isTTY || !edges.terminal.output.isTTY) throw new Error('define start requires the operator at an interactive terminal; piped or unattended confirmation is refused');
   const idea = operatorText(await operatorFile(ideaPath));
   const facts = await currentFacts(root, cwd, signal);
+  const preview = await agentContext(facts.repo, facts.project, facts.base, signal);
+  if (expectedContext !== undefined && preview.digest !== expectedContext) throw new ProjectPreviewChanged();
   const id = `def-${randomUUID()}`, expiresAt = Date.now() + DEFINITION_LIMITS.expiryMinutes * 60_000;
-  const artifact = authorityArtifact(facts, id, digest(idea), expiresAt);
+  const artifact = authorityArtifact({ ...facts, context: preview.digest }, id, digest(idea), expiresAt);
   const summary = [
     'DEFINE',
     `This allows up to ${DEFINITION_LIMITS.maxModelCalls} Claude calls on your subscription for one idea, until ${new Date(expiresAt).toISOString()}:`,
     `one for at most ${DEFINITION_LIMITS.maxQuestions} questions, one for the brief and one for a correction. Model: ${PROFILE.model}, effort ${PROFILE.effort}.`,
-    'The calls read the idea, your answers and the committed project files that the Scout reads. They make no change to the project.',
+    'The calls read the idea, your answers, the project checks and the following committed files. A call can omit optional files to fit its limit.',
+    ...preview.files.map(file => `  ${JSON.stringify(file.path)}`),
     `\nIdea:\n${idea}`,
     `\nExact artifact:\n${JSON.stringify(artifact, null, 2)}`,
     '\nThis decision does not authorise a run, a build or publication.',
@@ -193,7 +208,8 @@ async function admit(root: string, dir: string, record: DefinitionRecord, saved:
   const expiresAt = saved.artifact.expiresAt;
   const expired = () => { if (expiresAt <= Date.now()) throw new Error('the authority for this idea expired. Start a new idea'); };
   expired();
-  const facts = await currentFacts(root, record.repo, signal);
+  if (!saved.artifact.context) throw new Error('this authority has no confirmed file list. Start a new idea');
+  const facts = { ...await currentFacts(root, record.repo, signal), context: saved.artifact.context };
   assertDecision(saved.decision as HumanDecision, 'define', record.id, authorityArtifact(facts, record.id, record.idea, expiresAt), facts.project.approver);
   expired();
   return { facts, idea, expiresAt };
@@ -202,7 +218,10 @@ async function admit(root: string, dir: string, record: DefinitionRecord, saved:
 /** A complete prompt: the instructions, then the Scout's committed context at the bound base. */
 async function withContext(facts: Facts, instructions: string): Promise<Built> {
   const limit = POLICY.models.roles.scout.inputBytes;
-  const source = await sourceContext(facts.repo, facts.project.modelExecution.task, limit - Buffer.byteLength(instructions) - 256, true, facts.base);
+  const preview = await agentContext(facts.repo, facts.project, facts.base, facts.signal);
+  if (preview.digest !== facts.context) throw new Error('the project file list differs from the confirmed preview');
+  const allowedFiles = new Set(preview.files.map(file => file.path));
+  const source = await sourceContext(facts.repo, facts.project.modelExecution.task, limit - Buffer.byteLength(instructions) - 256, true, facts.base, { allowedFiles, signal: facts.signal });
   const prompt = instructions + source.text + `\nContext limit: ${limit} bytes; omitted ${source.omitted.length} files.\n`;
   if (Buffer.byteLength(prompt) > limit) throw new Error(`the definition prompt exceeds ${limit} bytes`);
   // The record of the files that the call read, as for the Scout. It has no prompt text.
@@ -211,9 +230,9 @@ async function withContext(facts: Facts, instructions: string): Promise<Built> {
 interface Built { prompt: string; context: unknown }
 
 /** True if the brief fits the request limit and the complete Scout prompt at the bound base. */
-async function fitsScout(facts: Facts, text: string): Promise<boolean> {
+async function fitsScout(facts: Facts, text: string, signal: AbortSignal): Promise<boolean> {
   if (Buffer.byteLength(text) > 60_000) return false;
-  try { const { prompt, limit } = await scoutContext(facts.repo, facts.project, text, facts.base); return Buffer.byteLength(prompt) <= limit; }
+  try { const { prompt, limit } = await scoutContext(facts.repo, facts.project, text, facts.base, signal); return Buffer.byteLength(prompt) <= limit; }
   catch (error) { if (/exceeds|capacity/.test((error as Error).message)) return false; throw error; }
 }
 
@@ -221,13 +240,13 @@ type PromptBuilder = (facts: Facts, idea: string) => Promise<Built>;
 interface CallPlan<T> {
   command: CallCommand;
   /** The operator input of brief and revise: its file and its digest field. */
-  input?: { file: 'answers.json' | 'correction.md'; text: string; field: 'answers' | 'correction' };
+  input?: { file: 'answers.json' | 'correction.md'; read: () => Promise<string>; field: 'answers' | 'correction' };
   /** Reads and checks the saved files that the call needs, under the lock and before any write. */
   prepare: (dir: string, record: DefinitionRecord) => Promise<PromptBuilder>;
   /** Parses the answer; throws for an unusable answer. */
   accept: (text: string) => { value: T; file: Output; text: string };
   /** Checks the result before it is saved; false ends the definition with a capacity fault. */
-  fits?: (facts: Facts, value: T) => Promise<boolean>;
+  fits?: (facts: Facts, value: T, signal: AbortSignal) => Promise<boolean>;
   saved: (dir: string, record: DefinitionRecord) => Promise<T>;
 }
 
@@ -239,30 +258,37 @@ async function definitionCall<T>(root: string, cwd: string, id: string, plan: Ca
     const admission = callAdmission(plan.command, record.stage);
     if (admission === 'abandoned') { await end(dir, record, 'abandoned'); throw new Error('a previous process stopped during a call, so this idea has ended. Start a new idea'); }
     if (admission === 'refuse') throw new Error(`this idea is at stage ${record.stage}${record.fault ? ` (${record.fault})` : ''}; define ${plan.command} is not possible. Start a new idea`);
+    const input = plan.input && { ...plan.input, text: await plan.input.read() };
     if (admission === 'saved') {
-      if (plan.input && record.inputs[plan.input.field] !== digest(plan.input.text)) throw new Error(`this idea already has a ${plan.command === 'brief' ? 'brief from other answers' : 'redraft from another correction'}`);
+      if (input && record.inputs[input.field] !== digest(input.text)) throw new Error(`this idea already has a ${plan.command === 'brief' ? 'brief from other answers' : 'redraft from another correction'}`);
       return plan.saved(dir, record);
     }
     const build = await plan.prepare(dir, record);
     const { facts, idea, expiresAt } = await admit(root, dir, record, authority, signal);
     await requireSubscriptions(root);
+    await prepareDefinitionDirectories(dir);
     // The stage moves first: after this write, every outcome other than a saved valid answer ends the definition.
-    const running: DefinitionRecord = { ...record, stage: nextStage(record.stage, { kind: 'start', command: plan.command }), inputs: { ...record.inputs, ...(plan.input ? { [plan.input.field]: digest(plan.input.text) } : {}) } };
-    await writeRecord(dir, running);
+    const running: DefinitionRecord = { ...record, stage: nextStage(record.stage, { kind: 'start', command: plan.command }), inputs: { ...record.inputs, ...(input ? { [input.field]: digest(input.text) } : {}) } };
     const key = CALL_KEYS[plan.command];
-    let launched = false, launch: Result | undefined;
+    let started = false, launched = false, launch: Result | undefined;
+    let saved: { value: T } | { record: DefinitionRecord };
     try {
-      if (plan.input) await writeOnce(join(dir, plan.input.file), plan.input.text);
+      await writeCallStage(dir, running);
+      started = true;
+      if (input) await writeOnce(join(dir, input.file), input.text);
       let built: Built;
       try { built = await build(facts, idea); }
       catch (error) { const message = (error as Error).message; throw new CallFault(/exceeds|capacity/.test(message) ? 'capacity' : 'failed', `the prompt cannot be built: ${message.slice(0, 200)}`); }
-      await recordContext(join(dir, 'contexts', `${key}-source.json`), built.context);
+      const contexts = join(dir, 'contexts');
+      await privateDirectory(contexts);
+      await writeOnce(join(contexts, `${key}-source.json`), JSON.stringify(built.context, null, 2) + '\n');
+      await syncDirectory(contexts);
       const result = await budgetedRole(dir, key, DEFINITION_LIMITS.callTimeoutMs, DEFINITION_LIMITS.maxModelCalls, async () => {
         launched = true;
         // The call cannot outlive the authority. An authority that expired at this point gets no process.
         const left = Math.min(DEFINITION_LIMITS.callTimeoutMs, expiresAt - Date.now());
         launch = left > 0
-          ? await claudeRole(binaries(root).claude, built.prompt, dir, left, AbortSignal.any([signal, AbortSignal.timeout(left)]), PROFILE)
+          ? await claudeRole(binaries(root).claude, built.prompt, dir, left, signal, PROFILE)
           : { code: 1, stdout: '', stderr: 'the authority expired before the launch', durationMs: 0, interrupted: true, termination: 'timeout' };
         return launch;
       }, {
@@ -270,24 +296,33 @@ async function definitionCall<T>(root: string, cwd: string, id: string, plan: Ca
         // The authority must hold until the launch, as its last check. After the launch, the budget must always record the call.
         assertOwned: async () => { if (!launched) await admit(root, dir, running, authority, signal); },
       });
-      if (result.code !== 0 || result.interrupted) throw new CallFault(signal.aborted || result.interrupted ? 'interrupted' : 'failed', `the call stopped with ${result.termination ?? `exit code ${result.code}`}`);
+      signal.throwIfAborted();
+      if (result.code !== 0 || result.interrupted) throw new CallFault(result.interrupted ? 'interrupted' : 'failed', `the call stopped with ${result.termination ?? `exit code ${result.code}`}`);
       let accepted: ReturnType<CallPlan<T>['accept']>;
       try { accepted = plan.accept(claudeText(result)); }
       catch (error) { throw new CallFault('invalid-response', `the answer was not usable (${answerFault(error)})`); }
-      if (plan.fits && !await plan.fits(facts, accepted.value)) throw new CallFault('capacity', 'the brief does not fit the Scout context with the required project files; start a new idea with a smaller scope');
+      if (plan.fits && !await plan.fits(facts, accepted.value, signal)) throw new CallFault('capacity', 'the brief does not fit the Scout context with the required project files; start a new idea with a smaller scope');
+      signal.throwIfAborted();
       await writeOnce(join(dir, accepted.file), accepted.text);
-      await writeRecord(dir, { ...running, stage: nextStage(running.stage, { kind: 'valid', command: plan.command }), outputs: { ...running.outputs, [accepted.file]: digest(accepted.text) } });
-      return accepted.value;
+      signal.throwIfAborted();
+      const completed = { ...running, stage: nextStage(running.stage, { kind: 'valid', command: plan.command }), outputs: { ...running.outputs, [accepted.file]: digest(accepted.text) } };
+      const status = await writeCallStage(dir, completed);
+      saved = status === 'reconciled' ? { record: completed } : { value: accepted.value };
     } catch (error) {
-      // A timeout can surface as a usage error from the settlement; the process result keeps the reason. The charge stays recorded.
-      const timedOut = (launch as Result | undefined)?.termination === 'timeout' && !signal.aborted;
-      const fault: Fault = error instanceof CallFault ? error.fault : signal.aborted || timedOut ? 'interrupted' : 'failed';
-      const reason = error instanceof CallFault ? error.message : `${timedOut ? 'the call reached its time limit; ' : ''}${(error as Error).message.slice(0, 300)}`;
-      // Read the record again: a failed atomic write can still have replaced it.
-      const current = await readRecord(dir, id).catch(() => running);
-      if (current.stage === running.stage) await end(dir, current, fault);
+      const timedOut = (launch as Result | undefined)?.termination === 'timeout';
+      const fault: Fault = timedOut || signal.aborted ? 'interrupted' : error instanceof CallFault ? error.fault : 'failed';
+      const reason = timedOut ? 'the call reached its time limit' : signal.aborted ? 'the call was cancelled' : (error as Error).message.slice(0, 300);
+      if (!started && isDeepStrictEqual(await readRecord(dir, id).catch(() => undefined), record)) {
+        throw new Error(`the ${plan.command} step did not start. The idea remains at stage ${record.stage}: ${reason}`);
+      }
+      try { await end(dir, running, fault); }
+      catch { throw new UncertainStage(`the ${plan.command} step failed (${reason}). Its final stage could not be saved. The idea stays locked. Start a new idea`); }
       throw new Error(`the ${plan.command} step did not finish (${fault}: ${reason}), so this idea has ended. Start a new idea`);
     }
+    // The completed stage is durable. Errors while returning the result must preserve it for an identical retry.
+    const value = 'record' in saved ? await plan.saved(dir, saved.record) : saved.value;
+    signal.throwIfAborted();
+    return value;
   });
 }
 
@@ -312,13 +347,14 @@ export async function askQuestions(root: string, cwd: string, id: string, signal
 
 /** `define brief`: the answers, then brief revision 1. */
 export async function draftBrief(root: string, cwd: string, id: string, answersPath: string, signal: AbortSignal) {
-  await openDefinition(id);
-  const text = await operatorFile(answersPath);
-  let answers: Answers;
-  try { answers = AnswersSchema.parse(JSON.parse(text)).answers; } catch { throw new Error('the answers file is not valid'); }
-  let questions: Questions = [];
+  let answers: Answers = [], questions: Questions = [];
   const brief = await definitionCall<string>(root, cwd, id, {
-    command: 'brief', input: { file: 'answers.json', text, field: 'answers' },
+    command: 'brief',
+    input: { file: 'answers.json', field: 'answers', read: async () => {
+      const text = await operatorFile(answersPath);
+      try { answers = AnswersSchema.parse(JSON.parse(text)).answers; } catch { throw new Error('the answers file is not valid'); }
+      return text;
+    } },
     prepare: async (dir, record) => {
       questions = await savedQuestions(dir, record); assertAnswersMatch(questions, answers);
       return (facts, idea) => withContext(facts, briefPrompt(idea, questions, answers, facts.project));
@@ -332,11 +368,13 @@ export async function draftBrief(root: string, cwd: string, id: string, answersP
 
 /** `define revise`: the one correction, then brief revision 2. */
 export async function reviseBrief(root: string, cwd: string, id: string, correctionPath: string, signal: AbortSignal) {
-  await openDefinition(id);
-  const correction = operatorText(await operatorFile(correctionPath));
-  let questions: Questions = [], answers: Answers = [];
+  let questions: Questions = [], answers: Answers = [], correction = '';
   const brief = await definitionCall<string>(root, cwd, id, {
-    command: 'revise', input: { file: 'correction.md', text: correction, field: 'correction' },
+    command: 'revise',
+    input: { file: 'correction.md', field: 'correction', read: async () => {
+      correction = operatorText(await operatorFile(correctionPath));
+      return correction;
+    } },
     prepare: async (dir, record) => {
       questions = await savedQuestions(dir, record);
       answers = AnswersSchema.parse(JSON.parse((await readBound(join(dir, 'answers.json'), record.inputs.answers, 'answers.json', INPUT_BYTES)).text)).answers;
@@ -358,16 +396,15 @@ export interface PublishIo { link: typeof link; syncDirectory: typeof syncDirect
  * Verifies a published request: a regular private file with one link and the approved digest. After a stop between the link
  * and the unlink, both names are the same file; the temporary name is removed only if that file is the approved request.
  */
-async function verifyRequest(final: string, temporary: string, expected: string): Promise<void> {
-  let info = await lstat(final);
-  if (info.isFile() && info.nlink === 2 && (info.mode & 0o777) === 0o600 && info.size <= 60_000) {
-    const staged = await lstat(temporary).catch(() => undefined);
-    if (staged && staged.dev === info.dev && staged.ino === info.ino && digest(await readFile(final, { flag: constants.O_RDONLY | constants.O_NOFOLLOW })) === expected) {
-      await unlink(temporary); info = await lstat(final);
-    }
+async function verifyRequest(final: string, expected: string, temporary?: string): Promise<void> {
+  if (temporary && (await lstat(final)).nlink === 2) {
+    const staged = await lstat(temporary);
+    const bytes = await readBoundedFile(final, 60_000, { access: '0600', secondLink: staged });
+    if (digest(bytes) !== expected) throw new Error(`${final} exists with other text; it is left unchanged`);
+    await unlink(temporary);
   }
-  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || (info.mode & 0o777) !== 0o600) throw new Error(`${final} exists and is not this request; it is left unchanged`);
-  if (digest(await readBoundedEvidenceFile(final, 60_000)) !== expected) throw new Error(`${final} exists with other text; it is left unchanged`);
+  const bytes = await readBoundedFile(final, 60_000, { access: '0600' });
+  if (digest(bytes) !== expected) throw new Error(`${final} exists with other text; it is left unchanged`);
 }
 
 /** `define accept`: publishes the exact approved brief as a request, in the order of the plan's "Acceptance" section. */
@@ -383,7 +420,8 @@ export async function acceptBrief(cwd: string, id: string, revision: number, exp
     if (inProgress(record.stage)) { await end(dir, record, 'abandoned'); throw new Error('a previous process stopped during a call, so this idea has ended. Start a new idea'); }
     if (record.stage === 'accepted') {
       if (record.accepted?.revision !== revision || record.accepted.digest !== expected) throw new Error('this idea is already accepted at another revision');
-      await verifyRequest(final, temporary, expected).catch(() => { throw new Error(`the accepted request ${final} is missing or changed`); });
+      await privateDirectory(requests);
+      await verifyRequest(final, expected).catch(() => { throw new Error(`the accepted request ${final} is missing or changed`); });
       return done;
     }
     if (revisionOf(record.stage) !== revision) throw new Error(`this idea is at stage ${record.stage}; revision ${revision} cannot be accepted`);
@@ -408,7 +446,7 @@ export async function acceptBrief(cwd: string, id: string, revision: number, exp
       }
       await unlink(temporary);
     }
-    await verifyRequest(final, temporary, expected);
+    await verifyRequest(final, expected, temporary);
     await io.syncDirectory(requests);
     await writeRecord(dir, { ...record, stage: nextStage(record.stage, { kind: 'accept' }), accepted: { revision, digest: expected, file: basename(final) } });
     return done;

@@ -1,5 +1,6 @@
 import { mkdir, open, rename, readFile, readdir, lstat, realpath } from 'node:fs/promises';
-import { dirname, join, resolve, relative, sep } from 'node:path';
+import { constants, type Stats } from 'node:fs';
+import { basename, dirname, join, resolve, relative, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { digest } from '../domain/digest.js';
 export async function atomicJson(path: string, data: unknown): Promise<void> {
@@ -11,6 +12,42 @@ export async function atomicJson(path: string, data: unknown): Promise<void> {
   const dir = await open(dirname(path), 'r'); try { await dir.sync(); } finally { await dir.close(); }
 }
 export async function readJson(path: string): Promise<unknown> { return JSON.parse(await readFile(path, 'utf8')); }
+
+interface ReadPolicy {
+  description?: string;
+  access?: 'owner-only' | '0600';
+  /** Only publication recovery can read a file with two names, and both must identify this inode. */
+  secondLink?: Pick<Stats, 'dev' | 'ino'>;
+}
+
+/** Read at most the given size. Check identity, link count and permissions on the descriptor that supplies the bytes. */
+export async function readBoundedFile(path: string, maximum: number, policy: ReadPolicy = {}): Promise<Buffer> {
+  const before = await lstat(path);
+  const links = policy.secondLink ? 2 : 1;
+  const subject = policy.description ?? `file ${JSON.stringify(basename(path))}`;
+  const changed = `${subject} changed during read`;
+  if (!before.isFile() || before.nlink !== links) throw new Error(`${subject} must be a regular file with ${links} ${links === 1 ? 'link' : 'links'}, never a symlink`);
+  if (before.size > maximum) throw new Error(`${subject} exceeds bounded file size (${maximum} bytes)`);
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.nlink !== links || info.dev !== before.dev || info.ino !== before.ino || info.size !== before.size) throw new Error(changed);
+    if (policy.secondLink && (info.dev !== policy.secondLink.dev || info.ino !== policy.secondLink.ino)) throw new Error('the two request names do not identify the same file');
+    if (policy.access === 'owner-only' && (info.mode & 0o077) !== 0) throw new Error(`${subject} must be private (mode 0600)`);
+    if (policy.access === '0600' && (info.mode & 0o777) !== 0o600) throw new Error(`${subject} must have mode 0600`);
+    const bytes = Buffer.alloc(info.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const part = await handle.read(bytes, offset, bytes.length - offset, offset);
+      if (!part.bytesRead) throw new Error(changed);
+      offset += part.bytesRead;
+    }
+    const extra = await handle.read(Buffer.alloc(1), 0, 1, offset);
+    const after = await handle.stat();
+    if (extra.bytesRead || after.size !== info.size || after.nlink !== links || after.mode !== info.mode || after.mtimeMs !== info.mtimeMs || after.ctimeMs !== info.ctimeMs) throw new Error(changed);
+    return bytes;
+  } finally { await handle.close(); }
+}
 /** Flushes the entries of a directory to disk. */
 export async function syncDirectory(path: string): Promise<void> {
   const dir = await open(path, 'r'); try { await dir.sync(); } finally { await dir.close(); }
