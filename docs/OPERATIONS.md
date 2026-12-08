@@ -316,6 +316,7 @@ aegean guide
 
 `aegean` without arguments at a terminal also starts the guide. The guide asks a question for each step.
 Select an answer with the arrow keys or a number, then press Enter. You do not copy a command or a run ID.
+If the guide cannot determine that the menu fits, it prints a numbered list. The last number below the list shows the current choice, including after a resize.
 The guide uses colour if the terminal supports it. To show plain text, set `NO_COLOR=1`.
 
 The guide does these steps in sequence:
@@ -355,7 +356,7 @@ The guide keeps two private files under `~/.local/state/aegean/`: the requests t
 Press Ctrl-C to stop the guide. The run keeps its state, and `aegean guide` continues it.
 The guide needs an interactive terminal. An agent must not operate it; a pipe or a script gets a failure and no effect.
 
-Tested: the synthetic suite and pseudo-terminal sessions with synthetic text. One real pilot project run used the earlier guide, to the specification review.
+Synthetic checks cover menu navigation. The earlier guide reached specification review in a pilot. The [pilot notes](PILOT-NOTES.md) record subsequent trials.
 No real run used the pager, the file paths, the remaining-time line or the warning for a draft that is not complete.
 No path link was opened in a real terminal.
 
@@ -410,7 +411,8 @@ The folder holds the idea, the confirmation, the questions, the answers, the cor
 For each call, `contexts/` records the project files that the call read and the files that it left out, without the prompt text.
 The guide writes its input files in `~/.local/state/aegean/ideas/` and deletes each file after the command.
 
-Tested: the synthetic suite, with a fake Claude CLI. No real Claude call and no operator has used this route.
+One live trial reached brief approval. The synthetic suite also covers corrections, failed calls and preparation from an approved brief.
+The [pilot note](PILOT-NOTES.md#idea-pass-01--pilot-project--8-december-2026) records the final menu observed in that trial.
 
 ### Prepare the project and the request
 

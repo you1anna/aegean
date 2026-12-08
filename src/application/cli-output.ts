@@ -1,7 +1,8 @@
-import { stripVTControlCharacters } from 'node:util';
-import { wrap } from '../adapters/terminal.js';
+import { clean, wrap } from '../adapters/terminal.js';
 import { ENDED, checkLevel } from '../domain/guide.js';
 import { recoveryHint } from './cli-arguments.js';
+
+export { clean };
 
 /**
  * Command results for a person at a terminal. JSON stays the contract for pipes, files, scripts, agents and tests:
@@ -28,8 +29,6 @@ const BAD_WHEN_TRUE = new Set(['exceeded', 'failed', 'blocked', 'stale', 'interr
 // Check levels and evidence outcomes share one set of marks.
 const MARKS: Record<string, Cell> = { pass: { text: '✔', style: 'green' }, fail: { text: '✖', style: 'red' }, info: { text: '!', style: 'yellow' }, unknown: { text: '?', style: 'yellow' } };
 const OUTCOMES: readonly string[] = ['pass', 'fail', 'unknown'];
-// C0 and C1 controls except the line feed, and the Unicode bidirectional overrides that can disguise text.
-const CONTROLS = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F‪-‮⁦-⁩]/g;
 
 /** JSON when the operator asks for it or when the output does not go to a terminal. */
 export function outputMode(args: readonly string[], terminal: boolean): 'json' | 'text' {
@@ -67,15 +66,6 @@ export function toPlain(value: unknown, ancestors: readonly object[] = []): Plai
 export function toJson(value: unknown, space = 2): string | undefined {
   try { return JSON.stringify(value, null, space); }
   catch { return JSON.stringify(toPlain(value), null, space); }
-}
-
-/**
- * Removes terminal control sequences and control characters. Results contain text from processes, repositories
- * and models, which must not move the cursor, clear the screen, change the window title or hide a link.
- */
-export function clean(text: string, multiline = false): string {
-  const safe = stripVTControlCharacters(text).replace(/\r\n?/g, '\n').replaceAll('\t', '  ').replace(CONTROLS, '');
-  return multiline ? safe : safe.replace(/\s*\n\s*/g, ' ');
 }
 
 /** A field name for a person: "fullWorkflowReady" becomes "Full workflow ready". A data key, such as a run ID, stays as it is. */

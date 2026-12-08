@@ -365,12 +365,12 @@ test('without saved requests the guide asks for a path', async () => {
   try { assert.deepEqual(values(offered), ['idea', 'file', 'write', 'stop']); assert.equal(offered[1]!.label, 'Use a request file'); } finally { await h.cleanup(); }
 });
 
-function terminal(pager: (text: string) => Promise<boolean> = async () => false, env: NodeJS.ProcessEnv = {}) {
+function terminal(pager: (text: string) => Promise<boolean> = async () => false, env: NodeJS.ProcessEnv = {}, columns = 60, rows = 24) {
   const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => undefined });
-  const output = Object.assign(new PassThrough(), { isTTY: true, columns: 60 });
+  const output = Object.assign(new PassThrough(), { isTTY: true, columns, rows });
   let written = ''; output.on('data', chunk => { written += chunk; });
   const keys = (text: string) => setImmediate(() => input.write(text));
-  return { ui: terminalUi(input, output, pager, env), keys, raw: () => written, screen: () => stripVTControlCharacters(written) };
+  return { ui: terminalUi(input, output, pager, env), keys, end: () => input.end(), output, raw: () => written, screen: () => stripVTControlCharacters(written) };
 }
 
 test('the terminal shows each path whole on its own line, as a link where the terminal draws links', () => {
@@ -423,6 +423,109 @@ test('the terminal selects with arrow keys or a number, applies defaults and sto
   t.keys('\x03'); await assert.rejects(t.ui.text('Path'), (error: unknown) => error instanceof GuideStop && error.interrupted);
   assert.equal(await t.ui.task('Work', async () => 5), 5); await assert.rejects(t.ui.task('Work', async () => { throw new Error('failed'); }), /failed/);
   assert.match(t.screen(), /✔ Work/); assert.match(t.screen(), /✖ Work/);
+});
+
+test('a narrow menu shows the full question, choices, controls and selected answer', async () => {
+  const t = terminal(undefined, {}, 40);
+  const question = 'Is this the correct project and file list?';
+  const label = 'Continue with this project and the listed files';
+  const hint = 'you can review the list again before you decide';
+  const choices = [{ value: 'yes', label, hint }, { value: 'stop', label: 'Stop here' }];
+  const selection = t.ui.select(question, choices, 'stop');
+  const frame = t.screen().replace(/\s+/g, ' ');
+  assert.ok(frame.endsWith('Selected 2 '));
+  // Capture the menu before the first key. The final answer cannot satisfy these checks.
+  t.keys('\x1b[A\r');
+  assert.equal(await selection, 'yes');
+  for (const text of [question, label, hint, 'Enter to select', 'Ctrl-C to stop']) assert.ok(frame.includes(text), text);
+  assert.ok(t.screen().split('✔').at(-1)!.replace(/\s+/g, ' ').includes(`${question} ${label}`));
+  assert.equal(t.screen().replace(/\s+/g, ' ').split(hint).length - 1, 1, 'navigation does not print another copy of the menu');
+  const cancelled = t.ui.select(question, choices);
+  t.keys('\x03');
+  await assert.rejects(cancelled, (error: unknown) => error instanceof GuideStop && error.interrupted);
+});
+
+test('a long task label leaves room for elapsed time in a narrow terminal', async () => {
+  const t = terminal(undefined, {}, 40);
+  const label = 'Claude reads the project and writes the questions';
+  await t.ui.task(label, async () => {
+    assert.match(t.screen(), /⠋ Claude .* 0 s$/);
+    assert.ok(t.screen().trim().length < 40);
+  });
+  assert.ok(t.screen().includes(label), 'the completion line retains the full task label');
+});
+
+test('menu redraws erase only their own rows, including on cancellation or input end', async () => {
+  const choices = [{ value: 'a', label: 'First' }, { value: 'b', label: 'Second' }];
+  const complete = '✔ Which? Second\n';
+  const title = '? Which?\n  1. First\n';
+  for (const [columns, expected] of [
+    [40, title + '  2. Second\n  Up/Down or a number to move. Enter to\n  select. Ctrl-C to stop.\nSelected 2\n' + complete],
+    [80, title + '❯ 2. Second\n  Up/Down or a number to move. Enter to select. Ctrl-C to stop.\n' + complete],
+  ] as const) {
+    const t = terminal(undefined, {}, columns);
+    t.keys('\r');
+    assert.equal(await t.ui.select('Which?', choices, 'b'), 'b');
+    assert.equal(t.screen(), expected);
+  }
+  for (const [columns, rows, expectedRows] of [[80, 24, 4], [40, 24, 1], [80, 3, 1]] as const) {
+    for (const ending of ['enter', 'interrupt', 'end']) {
+      const t = terminal(undefined, {}, columns, rows);
+      t.ui.verbatim('Text above the menu');
+      const selection = t.ui.select('Which?', choices, 'b');
+      t.keys('kj1\x1b[B');
+      if (ending === 'enter') { t.keys('\r'); assert.equal(await selection, 'b'); }
+      else {
+        if (ending === 'end') setImmediate(t.end);
+        else t.keys('\x03');
+        await assert.rejects(selection, GuideStop);
+      }
+      const moves = [...t.raw().matchAll(/\x1b\[(\d+)A/g)].map(match => Number(match[1]));
+      assert.deepEqual(moves, Array(5).fill(expectedRows), `${columns} columns, ${rows} rows, ${ending}`);
+    }
+  }
+});
+
+test('long paths and wide characters stay visible; a resize preserves the earlier frame', async () => {
+  const t = terminal(undefined, {}, 80);
+  const options = [{ value: 'a', label: 'First' }, { value: 'b', label: 'Second' }];
+  const wide = t.ui.select('Which?', options);
+  assert.ok(t.screen().includes('❯ 1. First'), 'the wide menu starts with the moving highlight');
+  const beforeResize = t.screen().length;
+  t.output.columns = 40;
+  t.keys('2\r');
+  assert.equal(await wide, 'b');
+  assert.ok(!t.raw().includes('\x1b[4A'), 'the narrow screen cannot erase the previous wide frame');
+  assert.match(t.screen().slice(beforeResize), /^\? Which\?\n  1\. First\n  2\. Second\n[\s\S]*Selected 2\n✔ Which\? Second\n$/);
+
+  const narrow = terminal(undefined, {}, 40);
+  const resized = narrow.ui.select('Which?', options, 'b');
+  const beforeKey = narrow.raw().length;
+  narrow.output.columns = 38;
+  narrow.keys('1\r');
+  assert.equal(await resized, 'a');
+  const firstUpdate = narrow.raw().slice(beforeKey).split('\n')[0]!;
+  assert.equal(stripVTControlCharacters(firstUpdate), 'Selected 1');
+  assert.doesNotMatch(firstUpdate, /\x1b\[\d+A/, 'a resize leaves the earlier list and indicator in scrollback');
+  assert.ok(narrow.screen().endsWith('✔ Which? First\n'));
+
+  const path = '/' + 'x'.repeat(90);
+  const unicode = '界'.repeat(35);
+  for (const label of [path, unicode]) {
+    const term = terminal(undefined, {}, 80);
+    const choice = term.ui.select('Which?', [{ value: 'a', label }]);
+    assert.ok(term.screen().includes(label));
+    term.keys('\r');
+    await choice;
+    assert.deepEqual([...term.raw().matchAll(/\x1b\[(\d+)A/g)].map(m => Number(m[1])), [1]);
+  }
+  for (const [question, hint] of [['Résumé?', 'short'], ['Which?', '例']] as const) {
+    const term = terminal(undefined, {}, 80);
+    const choice = term.ui.select(question, [{ value: 'a', label: 'One', hint }]);
+    assert.ok(term.screen().endsWith('Selected 1\n'));
+    term.keys('\r');
+    await choice;
+  }
 });
 
 test('the spinner draws each frame in one write with the cursor hidden and always shows the cursor again', async context => {

@@ -26,6 +26,19 @@ here is fixed through the normal branch and PR, then linked from its entry.
 - Follow-up: <issue, commit or PR>
 ```
 
+## Idea pass 01 — pilot project — 8 December 2026
+
+- Host and release: primary host, `0.1.0-570da777c648` (source `4cdb4c5`). Qualification and the prerequisite check passed.
+- Request: turn a one-sentence idea into a saved brief. The trial ends before run preparation.
+- Reached: the operator answered five questions and accepted each recommendation. The operator approved the first brief without a correction.
+- Saved request: 760 words and 4,516 bytes. The private request matched the approved brief byte for byte and had mode `0600`.
+- Outcome at 18:32 UTC: the request was saved. The session remained open at the final choice. No preparation or run existed for this idea.
+- Usage: both calls requested high effort and reported `claude-sonnet-5-5`. The receipts did not report the actual effort.
+- Questions took 12.641 seconds (13,164 input tokens, 649 cached, 1,462 output). The brief took 15.949 seconds (13,736 input, 1,450 cached, 2,161 output).
+- Findings: the narrow terminal cut off the project question, the key instructions and the selected answer. The task label also hid the elapsed time.
+- Follow-up: the branch shows the full menu text and reserves space for elapsed time. A synthetic 40-column terminal reproduced both faults.
+- Records: the console recording and the definition usage records stay outside Git.
+
 ## canary-01 — pilot project — 26 November 2026
 
 - Host and release: primary host, `0.1.0-d89f10e1d2a2` (source `edb8bac`, policy 0.8.0); `aegean guide`

@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline/promises';
 import { emitKeypressEvents, clearScreenDown, moveCursor, cursorTo } from 'node:readline';
-import { styleText } from 'node:util';
+import { stripVTControlCharacters, styleText } from 'node:util';
 import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -11,9 +11,21 @@ import { GuideStop, type Choice, type GuideUi, type TextOptions } from '../domai
 import { brandLines } from './brand.js';
 
 type Input = Readable & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
-type Output = Writable & { isTTY?: boolean; columns?: number };
+type Output = Writable & { isTTY?: boolean; columns?: number; rows?: number };
 interface Key { name?: string; ctrl?: boolean; sequence?: string }
 type Colour = Parameters<typeof styleText>[0];
+
+// C0 and C1 controls except the line feed, and the Unicode bidirectional overrides that can disguise text.
+const CONTROLS = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F‪-‮⁦-⁩]/g;
+
+/**
+ * Removes terminal control sequences and control characters. Results contain text from processes, repositories
+ * and models, which must not move the cursor, clear the screen, change the window title or hide a link.
+ */
+export function clean(text: string, multiline = false): string {
+  const safe = stripVTControlCharacters(text).replace(/\r\n?/g, '\n').replaceAll('\t', '  ').replace(CONTROLS, '');
+  return multiline ? safe : safe.replace(/\s*\n\s*/g, ' ');
+}
 
 export const expandHome = (path: string): string => path === '~' ? homedir() : path.startsWith('~/') ? join(homedir(), path.slice(2)) : path;
 
@@ -80,6 +92,63 @@ export async function openEditor(path: string, env: NodeJS.ProcessEnv = process.
   return true;
 }
 
+/** A compact menu redraws complete rows. A larger menu stays in scrollback and only its choice number moves. */
+function selectionMenu<T extends string>(output: Output, question: string, choices: Choice<T>[], paint: (colour: Colour, text: string) => string) {
+  const title = clean(question);
+  const items = choices.map(({ label, hint }, n) => ({
+    label: clean(label), prefix: ` ${n + 1}. `, hint: hint ? `  (${clean(hint)})` : '',
+  }));
+  const controls = '  Up/Down or a number to move. Enter to select. Ctrl-C to stop.';
+  const lines = [`? ${title}`, ...items.map(item => ` ${item.prefix}${item.label}${item.hint}`), controls];
+  const width = () => Math.max(1, (output.columns || 80) - 1);
+  let columns = output.columns, rows = output.rows, drawn = 0;
+  let compact = Boolean(columns && rows && lines.length < rows && lines.every(line => line.length < width() && /^[ -~]*$/.test(line)));
+  let listed = false;
+
+  function clear() {
+    if (columns !== output.columns || rows !== output.rows) {
+      // A resize can reflow the previous frame. Its old row count cannot locate the menu now.
+      compact = false;
+      columns = output.columns;
+      rows = output.rows;
+    } else if (drawn) {
+      moveCursor(output, 0, -drawn);
+      cursorTo(output, 0);
+      clearScreenDown(output);
+    }
+    drawn = 0;
+  }
+
+  return {
+    draw(index: number) {
+      clear();
+      if (compact) {
+        const frame = [`${paint('cyan', '?')} ${paint('bold', title)}`, ...items.map((item, n) => {
+          const label = item.prefix + item.label;
+          return (n === index ? paint(['bold', 'cyan'], '❯' + label) : ' ' + label) + paint('dim', item.hint);
+        }), paint('dim', controls)];
+        output.write(frame.join('\n') + '\n');
+        drawn = frame.length;
+      } else {
+        if (!listed) {
+          output.write(lines.map(line => wrap(line, width())).join('\n') + '\n');
+          listed = true;
+        }
+        const number = String(index + 1), indicator = `Selected ${number}`;
+        output.write(paint(['bold', 'cyan'], indicator.length <= width() ? indicator : number) + '\n');
+        drawn = 1;
+      }
+    },
+    close(chosen?: number) {
+      clear();
+      if (chosen !== undefined) {
+        const answer = wrap(`${title} ${items[chosen]!.label}`, Math.max(1, width() - 2));
+        output.write(`${paint('green', '✔')} ${answer.replaceAll('\n', '\n  ')}\n`);
+      }
+    },
+  };
+}
+
 /**
  * Draws the guide on an interactive terminal. It has no unattended mode:
  * the guide leads to human decisions, and an agent must not operate it.
@@ -90,7 +159,7 @@ export function terminalUi(input: Input = process.stdin, output: Output = proces
   let spinner: { clear(): void; draw(): void } | undefined;
   const print = (text: string) => { spinner?.clear(); output.write(text + '\n'); spinner?.draw(); };
   const width = () => (output.columns && output.columns >= 20 ? output.columns : 80) - 1;
-  const fit = (text: string) => text.length > width() ? text.slice(0, Math.max(0, width() - 1)) + '…' : text;
+  const fit = (text: string, limit = width()) => text.length > limit ? text.slice(0, Math.max(0, limit - 1)) + '…' : text;
   const marked = (mark: string, text: string) => print(`${mark} ${wrap(text, width() - 2).replaceAll('\n', '\n  ')}`);
   const ui: GuideUi = {
     banner(title, lines) { print(`\n${brandLines(width(), output).join('\n')}\n\n${paint('bold', title)}\n${paint('dim', wrap(lines.join('\n'), width()))}`); },
@@ -106,17 +175,8 @@ export function terminalUi(input: Input = process.stdin, output: Output = proces
     async select<T extends string>(question: string, choices: Choice<T>[], initial?: T): Promise<T> {
       if (!choices.length) throw new Error('a question needs at least one choice');
       let index = Math.max(0, choices.findIndex(choice => choice.value === initial)), chosen = false;
-      const frame = () => [
-        `${paint('cyan', '?')} ${paint('bold', fit(question))}`,
-        ...choices.map((choice, n) => {
-          const plain = fit(`  ${n + 1}. ${choice.label}${choice.hint ? `  (${choice.hint})` : ''}`), end = `  ${n + 1}. ${choice.label}`.length;
-          const label = plain.slice(1, end), rest = plain.slice(end), hint = rest ? paint('dim', rest) : '';
-          return n === index ? `${paint(['bold', 'cyan'], `❯${label}`)}${hint}` : ` ${label}${hint}`;
-        }),
-        paint('dim', fit('  ↑/↓ or a number to move · Enter to select · Ctrl-C to stop')),
-      ];
-      let drawn = 0;
-      const draw = () => { if (drawn) { moveCursor(output, 0, -drawn); cursorTo(output, 0); clearScreenDown(output); } const lines = frame(); drawn = lines.length; output.write(lines.join('\n') + '\n'); };
+      const menu = selectionMenu(output, question, choices, paint);
+      const draw = () => menu.draw(index);
       emitKeypressEvents(input); input.setRawMode?.(true); input.resume(); draw();
       try {
         return await new Promise<T>((resolve, reject) => {
@@ -134,8 +194,7 @@ export function terminalUi(input: Input = process.stdin, output: Output = proces
         });
       } finally {
         input.setRawMode?.(false); input.pause();
-        moveCursor(output, 0, -drawn); cursorTo(output, 0); clearScreenDown(output);
-        if (chosen) output.write(`${paint('green', '✔')} ${fit(`${question} ${choices[index]!.label}`)}\n`);
+        menu.close(chosen ? index : undefined);
       }
     },
     async text(question: string, options: TextOptions = {}): Promise<string> {
@@ -159,7 +218,10 @@ export function terminalUi(input: Input = process.stdin, output: Output = proces
       const seconds = () => `${Math.floor((Date.now() - started) / 1000)} s`;
       // One write for each frame, over the old text, with the cursor hidden: an erased line or a moving cursor flickers.
       const clear = () => { output.write('\r\x1b[K'); };
-      const draw = () => { output.write(`\x1b[?25l\r${fit(`${frames[tick % frames.length]} ${label} ${seconds()}`)}\x1b[K`); };
+      const draw = () => {
+        const elapsed = seconds();
+        output.write(`\x1b[?25l\r${frames[tick % frames.length]} ${fit(label, width() - elapsed.length - 3)} ${elapsed}\x1b[K`);
+      };
       const showCursor = () => { output.write('\x1b[?25h'); };
       process.once('exit', showCursor);
       spinner = { clear, draw }; draw();

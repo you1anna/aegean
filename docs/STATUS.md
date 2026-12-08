@@ -14,7 +14,7 @@ This summary separates source behaviour from live evidence. Dated entries below 
 | Build, verification and review | Implemented with synthetic checks. Complete live delivery remains unaccepted. | [Test coverage](TESTING.md#what-the-tests-cover) and dated source results below. |
 | Isolation | The VM design replaces a host process boundary that failed containment. Each release needs native qualification. | [Execution boundaries](ARCHITECTURE.md#execution-boundaries) and [acceptance](ACCEPTANCE.md). |
 | Installed release | A source merge does not update either host. Inspect the installed identity before use. | [Source and installed versions](ENGINEERING.md#source-and-installed-versions). |
-| Request from an idea | Slice 1 of the guided specification is implemented with synthetic checks. No real call has used it. | [Describe an idea](OPERATIONS.md#describe-an-idea) and the 8 December entry below. |
+| Request from an idea | An operator approved a brief and saved it as a private request in one live trial. | [Pilot note](PILOT-NOTES.md#idea-pass-01--pilot-project--8-december-2026) and [Describe an idea](OPERATIONS.md#describe-an-idea). |
 | secondary Mac | Installation and acceptance remain unverified in these records. | [Acceptance contract](ACCEPTANCE.md). |
 
 For a design walkthrough, read [architecture](ARCHITECTURE.md). For live work, use [operations](OPERATIONS.md) and the installed host checks.
@@ -36,10 +36,12 @@ Independent plan review: six rounds with Codex. The sixth round found three defe
 Checks with the pinned Node runtime: `npm run check` and `npm test` passed, with 280 TypeScript tests and 26 script tests. `npm ci` did not run, because the dependencies did not change.
 In each of the three fix rounds, each new guard was removed in turn, and a test failed each time. Some guards changed in a later round; the final suite tests them.
 Two fresh Codex inspections of the code found faults, and the fixes have tests. The fixes after the second inspection have no independent inspection.
-Not established: no real Claude call and no operator has used the route. No installed release has it.
-
-Next step: the operator reviews and merges the PR, installs the release and runs `aegean qualify`.
-Then the operator does one authorised pass from an idea to a saved request, with at most 3 calls, and stops before `prepare`. Capture the console output and write a pilot note.
+The operator installed and qualified the branch release on the primary host. The [pilot note](PILOT-NOTES.md#idea-pass-01--pilot-project--8-december-2026) records the live result.
+The trial covered questions, the first brief and approval. Corrections, failed calls and preparation from that brief have only synthetic coverage.
+The branch also fixes clipped menus and elapsed time on narrow terminals. A 40-column terminal check passed for the menu fix.
+Type checks and all 310 tests passed for the display fixes. All 42 tests in the two affected files passed again with the final assertions.
+Independent inspection led to changes in the documentation and tests. A second inspection ended before a verdict on those edits.
+The installed release predates these display fixes. The branch still needs human review before merge.
 
 ## 5 December 2026: Next step is one complete run
 
