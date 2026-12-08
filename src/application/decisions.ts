@@ -5,7 +5,7 @@ import { candidateGit, candidateGitChecked } from '../adapters/candidate-git.js'
 import { committedSpecDigest } from '../adapters/spec-artifact.js';
 import { treeDigest } from '../adapters/files.js';
 import { identityShape, readBoundedEvidenceFile, releaseIdentity } from '../adapters/acceptance-evidence.js';
-import { assertDecision, type HumanDecision } from '../adapters/human-decision.js';
+import { DECISION_ACTIONS, assertDecision, type HumanDecision } from '../adapters/human-decision.js';
 import { ApproverSchema, ProjectSchema, ReviewSchema, SuiteSchema, assertSupportedImage, type Project } from '../domain/config.js';
 import { RUN_ID, assertRunPolicy, type Run } from '../domain/run.js';
 import { digest } from '../domain/digest.js';
@@ -30,7 +30,7 @@ export type SpecArtifact = z.infer<typeof SpecArtifactSchema>;
 export type PublicationArtifact = z.infer<typeof PublicationArtifactSchema>;
 export type RevisionArtifact = z.infer<typeof RevisionArtifactSchema>;
 export type LocalDecisionArtifact = SpecArtifact | PublicationArtifact | RevisionArtifact;
-export const DecisionSchema = z.object({ schemaVersion: z.literal(1), id: z.string().uuid(), action: z.enum(['approve', 'publish', 'pilot', 'revise', 'migrate-control']), run: z.string().max(128), actor: ApproverSchema, binding: hash, decidedAt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }).strict();
+export const DecisionSchema = z.object({ schemaVersion: z.literal(1), id: z.string().uuid(), action: z.enum(DECISION_ACTIONS), run: z.string().max(128), actor: ApproverSchema, binding: hash, decidedAt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }).strict();
 const RecordSchema = z.object({ decision: DecisionSchema, artifact: z.union([SpecArtifactSchema, PublicationArtifactSchema, RevisionArtifactSchema]), review: z.string().max(300_000).optional() }).strict();
 
 /** The raw committed project document is the single project-policy identity. */

@@ -1,14 +1,16 @@
 import { basename, join, resolve } from 'node:path';
-import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { lstat, readdir, writeFile } from 'node:fs/promises';
 import { ZodError } from 'zod';
 import { readBoundedEvidenceFile } from '../adapters/acceptance-evidence.js';
-import { atomicJson } from '../adapters/files.js';
+import { atomicJson, privateDirectory } from '../adapters/files.js';
 import { expandHome } from '../adapters/terminal.js';
 import { PilotLimitsSchema, parsePilotLimits } from '../domain/pilot-limits.js';
 import { GuideStop, ENDED, SPEC_FILES, REQUEST_TEMPLATE, SAVED_REQUEST_CHOICES, LIMIT_FIELDS, requestTitle, checkFix, checkLevel, limitFault, runChoices, type Choice, type GuideUi, type RunFacts } from '../domain/guide.js';
 import { reviewFlags, type ReviewSummary } from '../domain/scout.js';
 import type { State } from '../domain/run.js';
 import { recoveryHint } from './cli-arguments.js';
+import { describeIdea } from './guide-idea.js';
+import { DEFINITION_LIMITS } from '../domain/definition.js';
 import type { Readiness } from './runtime.js';
 
 export interface Guide {
@@ -123,7 +125,7 @@ async function project(g: Guide): Promise<void> {
 
 async function writeRequest(g: Guide): Promise<string | undefined> {
   const folder = join(g.state, 'requests');
-  await mkdir(folder, { recursive: true, mode: 0o700 });
+  await privateDirectory(folder, true);
   const path = join(folder, `request-${new Date(g.now()).toISOString().replace(/[:.]/g, '-')}.md`);
   await writeFile(path, REQUEST_TEMPLATE, { mode: 0o600, flag: 'wx' });
   if (!await g.edit(path)) {
@@ -139,6 +141,12 @@ async function writeRequest(g: Guide): Promise<string | undefined> {
 /** Requests that the guide saved, newest first. Links, empty requests and unreadable files are left out. */
 async function savedRequests(g: Guide): Promise<Choice<string>[]> {
   const folder = join(g.state, 'requests');
+  // The same check as the request writers: a linked or shared folder is not read.
+  try { await privateDirectory(folder); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') g.ui.warn(`The saved requests are not shown: ${(error as Error).message}`);
+    return [];
+  }
   const names = await readdir(folder).catch(() => [] as string[]);
   const found: { path: string; title: string; modified: number }[] = [];
   for (const name of names.filter(name => name.endsWith('.md'))) {
@@ -159,15 +167,25 @@ async function savedRequests(g: Guide): Promise<Choice<string>[]> {
 
 async function request(g: Guide): Promise<string> {
   g.ui.step('Request');
-  g.ui.say('Write the goal, the limits and the tests of success. The Scout proposes the design.');
+  g.ui.say('Describe an idea, or use a request that gives the goal, the limits and the tests of success. The Scout proposes the design.');
   for (;;) {
     const saved = await savedRequests(g);
     const source = await g.ui.select<string>('Where is the request?', [
+      { value: 'idea', label: 'Describe your idea', hint: `Aegean asks up to ${DEFINITION_LIMITS.maxQuestions} questions and writes the request; up to ${DEFINITION_LIMITS.maxModelCalls} Claude calls` },
       ...saved,
       { value: 'file', label: saved.length ? 'Use another request file' : 'Use a request file', hint: 'type its path' },
       { value: 'write', label: 'Write the request now', hint: 'opens your editor' }, stop,
     ]);
     if (source === 'stop') throw new GuideStop();
+    if (source === 'idea') {
+      const approved = await describeIdea({ ui: g.ui, state: g.state, run: <T>(args: string[], mode: Mode) => command<T>(g, args, mode) });
+      if (!approved) continue;
+      if (!approved.prepare) throw new GuideStop();
+      const prepared = await command<Prepared>(g, ['prepare', '--request', approved.request, '--expect-digest', approved.digest, '--expect-base', approved.base], { label: 'Prepare the run' });
+      if (!prepared) continue;
+      g.ui.good(`${prepared.id}${prepared.reused ? ' is the existing run for this request' : ' is ready'}. No model call occurred.`);
+      return prepared.id;
+    }
     const path = source === 'file'
       ? resolve(expandHome(await g.ui.text('Path of the request file', { paths: true, validate: value => value ? undefined : 'Give a path.' })))
       : source === 'write' ? await writeRequest(g) : source;

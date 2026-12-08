@@ -17,6 +17,7 @@ The coordinator controls the sequence; agents cannot approve their own work.
 ## 1. Draft the specification
 
 Describe the problem, expected behaviour and constraints. The Scout drafts the requirements, design and tasks.
+If you have only an idea, the guide can ask up to five questions and write the request for your approval, as [Describe an idea](OPERATIONS.md#describe-an-idea) tells.
 It receives the request and [selected committed project files](OPERATIONS.md#prepare-the-project-and-the-request).
 
 Read `review-notes.md` first. Resolve open questions and omitted requirements before approval.

@@ -1,3 +1,4 @@
+import { DEFINITION_ID } from '../domain/definition.js';
 const commands:Record<string,{usage:string;flags:string[];switches?:string[];repeat?:string[];words?:number}>={
   guide:{usage:'guide',flags:[]},
   info:{usage:'info',flags:[]},
@@ -5,7 +6,8 @@ const commands:Record<string,{usage:string;flags:string[];switches?:string[];rep
   auth:{usage:'auth status | auth login claude|codex',flags:[],words:2},
   verifier:{usage:'verifier status|start|stop | verifier recover --confirm-stopped',flags:[],words:1,switches:['--confirm-stopped']},
   project:{usage:'project check',flags:[],words:1},
-  prepare:{usage:'prepare --request FILE',flags:['--request']},start:{usage:'start --request FILE',flags:['--request']},
+  define:{usage:'define start --idea FILE | define questions --definition ID | define brief --definition ID --answers FILE | define revise --definition ID --correction FILE | define accept --definition ID --revision N --digest HEX',flags:['--idea','--definition','--answers','--correction','--revision','--digest'],words:1},
+  prepare:{usage:'prepare --request FILE [--expect-digest HEX --expect-base SHA]',flags:['--request','--expect-digest','--expect-base']},start:{usage:'start --request FILE',flags:['--request']},
   'authorize-pilot':{usage:'authorize-pilot --run ID --limits FILE | --expires-at ISO --max-model-calls N --active-minutes N --max-repairs N --max-revisions N',flags:['--run','--limits','--expires-at','--max-model-calls','--active-minutes','--max-repairs','--max-revisions']},
   status:{usage:'status [--run ID]',flags:['--run']},resume:{usage:'resume --run ID',flags:['--run']},
   approve:{usage:'approve --run ID',flags:['--run']},publish:{usage:'publish --run ID',flags:['--run']},cancel:{usage:'cancel --run ID',flags:['--run']},
@@ -45,6 +47,16 @@ export function validateArguments(args:string[]):string|undefined{
   if(words>(spec.words??0))throw new Error(`unexpected arguments; ${commandHelp(args[0])}`);
   if(args.includes('--limits')&&['--expires-at','--max-model-calls','--active-minutes','--max-repairs','--max-revisions'].some(f=>args.includes(f)))throw new Error('limits file cannot be combined with individual pilot flags');
   if(args[0]==='verifier'&&args.includes('--confirm-stopped')&&args[1]!=='recover')throw new Error('--confirm-stopped is only valid for verifier recover');
+  if(args[0]==='prepare'&&args.includes('--expect-digest')!==args.includes('--expect-base'))throw new Error('--expect-digest and --expect-base go together');
+  // As for the other commands with a word, a missing word is refused by the command itself.
+  if(args[0]==='define'&&args[1]&&!args[1].startsWith('--')){
+    const need:Record<string,string[]>={start:['--idea'],questions:['--definition'],brief:['--definition','--answers'],revise:['--definition','--correction'],accept:['--definition','--revision','--digest']};
+    const allowed=need[args[1]??''];if(!allowed)throw new Error(`define needs start, questions, brief, revise or accept; ${commandHelp('define')}`);
+    const given=args.filter(arg=>arg.startsWith('--')&&arg!=='--json');
+    if(given.some(arg=>!allowed.includes(arg))||allowed.some(flag=>!given.includes(flag)))throw new Error(`define ${args[1]} needs exactly ${allowed.join(' ')}; ${commandHelp('define')}`);
+    // The identifier is checked before the command opens a log or reserves the host.
+    if(args.includes('--definition')&&!DEFINITION_ID.test(args[args.indexOf('--definition')+1]!))throw new Error('invalid definition identifier');
+  }
   return;
 }
 const hints:[RegExp,string][]=[
@@ -60,6 +72,7 @@ const hints:[RegExp,string][]=[
   [/ENOENT.*aegean\.json/,'Run the command in the root folder of an enrolled project. The operations guide gives the enrolment procedure.'],
   [/prerequisite evidence (for this host|is not passing)/,'Qualify this host for this release: run aegean qualify, then aegean doctor --require prerequisites. If an observation fails again, read the operations guide; do not bypass it.'],
   [/Pilot authorization required/,'Authorise the pilot, then run aegean resume --run ID.'],
+  [/Start a new idea/,'Run aegean guide and choose "Describe your idea" to start again. The usage of the ended idea stays recorded.'],
   [/qualification artifacts changed during the native probes/,'An install or upgrade changed the release during qualification. Let it finish, then run aegean qualify again.'],
 ];
 /** Advice only; it never changes the failure or its exit code. */

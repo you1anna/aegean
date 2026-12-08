@@ -4,7 +4,7 @@ import { ModelProfileSchema, safeInteger } from '../domain/model-policy.js';
 import { providerUsage } from '../adapters/usage.js';
 import { atomicJson } from '../adapters/files.js';
 import type { Result } from '../adapters/process.js';
-export const CallIdentitySchema = z.object({ role: z.enum(['scout', 'builder', 'auditor-tests', 'auditor-review']), profile: ModelProfileSchema, cliVersion: z.string().min(1), budgetIdentity: z.string().regex(/^[a-f0-9]{64}$/), contextDigest: z.string().regex(/^[a-f0-9]{64}$/), generation: safeInteger, requireReportedModel: z.boolean() }).strict();
+export const CallIdentitySchema = z.object({ role: z.enum(['scout', 'builder', 'auditor-tests', 'auditor-review', 'define']), profile: ModelProfileSchema, cliVersion: z.string().min(1), budgetIdentity: z.string().regex(/^[a-f0-9]{64}$/), contextDigest: z.string().regex(/^[a-f0-9]{64}$/), generation: safeInteger, requireReportedModel: z.boolean() }).strict();
 export type CallIdentity = z.infer<typeof CallIdentitySchema>;
 export interface ModelCall extends CallIdentity { assertOwned: () => Promise<void> }
 export async function settleModelUsage(dir: string, key: string, call: CallIdentity, result: Result, policyIdentity: string): Promise<number | null> {

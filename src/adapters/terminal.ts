@@ -177,6 +177,8 @@ export function terminalUi(input: Input = process.stdin, output: Output = proces
     },
     // A path is never wrapped: a break would make a copy or a click incomplete.
     paths(paths) { for (const path of paths) print(`  ${fileLink(path, env)}`); },
+    // The terminal breaks a long line itself; no character of the text is changed or left out.
+    verbatim(text) { print(text); },
   };
   return ui;
 }

@@ -2,6 +2,7 @@
 
 Status: **proposed, not approved.** Revised on 2 December 2026 after a review of comparable workflows.
 This update authorises no implementation, installation, model calls or real runs.
+On 8 December 2026 the operator approved a smaller first slice for implementation: [slice 1 plan](slice-1-plan.md). That plan owns slice 1; the rest stays proposed.
 
 ## Why
 

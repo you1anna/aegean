@@ -11,6 +11,8 @@ import { terminalUi, completePath, fileLink, openEditor, openPager, wrap } from 
 import { brandLines, colourDepth, MARK_WIDTH, WORDMARK } from '../src/adapters/brand.js';
 import { validateArguments } from '../src/application/cli-arguments.js';
 import { PilotLimitsSchema } from '../src/domain/pilot-limits.js';
+import { digest } from '../src/domain/digest.js';
+import { readFileSync, statSync } from 'node:fs';
 import type { State } from '../src/domain/run.js';
 import { fixture } from './helpers/coordinator.js';
 
@@ -35,6 +37,7 @@ function scripted(answers: (string | ((choices: Choice<string>[]) => string))[])
     task: (_label, work) => work(),
     async page(title, text) { lines.push(`PAGE ${title}`, text); },
     paths: list => { lines.push(...list.map(path => `PATH ${path}`)); },
+    verbatim: text => { lines.push(`VERBATIM ${text}`); },
   };
   return { ui, lines, questions, text: () => lines.join('\n'), unused: answers };
 }
@@ -234,10 +237,88 @@ test('a written request stays private; an unchanged template prepares nothing', 
   } finally { await written.cleanup(); }
 });
 
+const definition = 'def-00000000-0000-4000-8000-000000000000';
+const briefs = ['# Print ok\n\n## Goal\n\nPrint ok.\n', '# Print ok, corrected\n\n## Goal\n\nPrint ok on stdout.\n'];
+/** A synthetic `define` command set. It checks that operator text arrives as a private file, never as an argument. */
+function defineRespond(options: { questionsFail?: boolean } = {}) {
+  const inputs: { name: string; text: string }[] = [];
+  const file = (args: string[], flag: string) => {
+    const path = args[args.indexOf(flag) + 1]!;
+    assert.equal(statSync(path).mode & 0o777, 0o600); inputs.push({ name: flag, text: readFileSync(path, 'utf8') });
+    return path;
+  };
+  const respond = (args: string[]) => {
+    if (args[0] === 'doctor') return readiness();
+    if (args[0] === 'status') return args.length > 1 ? { id, state: 'requested', next: [] } : { runs: [] };
+    if (args[0] === 'project') return projectCheck;
+    if (args[0] === 'prepare') {
+      assert.deepEqual(args.slice(3), ['--expect-digest', digest(briefs[1]!), '--expect-base', projectCheck.base]);
+      return { id, reused: false };
+    }
+    if (args[0] !== 'define') return new Error('unexpected');
+    switch (args[1]) {
+      case 'start': file(args, '--idea'); return { id: definition, base: projectCheck.base, expiresAt: '2026-12-08T20:00:00.000Z', maxModelCalls: 3 };
+      case 'questions': return options.questionsFail ? new Error('the questions call did not finish (failed), so this idea has ended. Start a new idea')
+        : { id: definition, questions: [{ question: 'Which output?', recommendation: 'ok', reason: 'The verifier compares stdout.' }] };
+      case 'brief': file(args, '--answers'); return { id: definition, revision: 1, brief: briefs[0], digest: digest(briefs[0]!), base: projectCheck.base };
+      case 'revise': file(args, '--correction'); return { id: definition, revision: 2, brief: briefs[1], digest: digest(briefs[1]!), base: projectCheck.base };
+      case 'accept':
+        assert.deepEqual(args.slice(2), ['--definition', definition, '--revision', '2', '--digest', digest(briefs[1]!)]);
+        return { id: definition, revision: 2, request: `/state/requests/idea-${definition}-r2.md`, digest: digest(briefs[1]!), base: projectCheck.base };
+      default: return new Error('unexpected');
+    }
+  };
+  return { respond, inputs };
+}
+
+test('"Describe your idea" asks each question, shows the brief exactly and prepares the approved request', async () => {
+  const d = defineRespond();
+  let offered: string[] = [];
+  const h = await harness(['yes', 'idea', 'Make the CLI print ok.', 'accept', 'correct', 'Use stdout only.',
+    choices => { offered = values(choices); return 'approve'; }, 'prepare', 'stop'], d.respond);
+  try {
+    assert.deepEqual(h.commands().filter(line => /^(define|prepare)/.test(line)).map(line => line.replace(/ \/\S+ideas\/\S+/, ' FILE')), [
+      'define start --idea FILE', `define questions --definition ${definition}`, `define brief --definition ${definition} --answers FILE`,
+      `define revise --definition ${definition} --correction FILE`, `define accept --definition ${definition} --revision 2 --digest ${digest(briefs[1]!)}`,
+      `prepare --request /state/requests/idea-${definition}-r2.md --expect-digest ${digest(briefs[1]!)} --expect-base ${projectCheck.base}`,
+    ]);
+    assert.deepEqual(d.inputs.map(input => input.text), ['Make the CLI print ok.', JSON.stringify({ schemaVersion: 1, answers: [{ answer: 'ok', recommended: true }] }), 'Use stdout only.']);
+    // One correction only: the second brief offers no second redraft.
+    assert.deepEqual(offered, ['approve', 'stop']);
+    assert.ok(h.lines.includes(`VERBATIM ${briefs[0]}`) && h.lines.includes(`VERBATIM ${briefs[1]}`));
+    assert.ok(h.lines.includes('Which output?') && h.lines.includes('Recommended: ok') && h.lines.includes('Why: The verifier compares stdout.'));
+    assert.deepEqual(await readdir(join(h.state, 'ideas')), []);
+    assert.equal((await stat(join(h.state, 'ideas'))).mode & 0o777, 0o700);
+    assert.equal(h.unused.length, 0);
+  } finally { await h.cleanup(); }
+});
+
+test('an ended idea returns to the request step, and a saved request can wait', async () => {
+  const failed = defineRespond({ questionsFail: true });
+  const h = await harness(['yes', 'idea', 'Print ok.', 'stop'], failed.respond);
+  try {
+    assert.ok(h.text().includes('so this idea has ended') && h.text().includes('The guide does not continue this idea'));
+    assert.deepEqual(h.questions.filter(question => question === 'Where is the request?').length, 2);
+    assert.ok(!h.commands().some(line => line.startsWith('prepare')));
+  } finally { await h.cleanup(); }
+  const saved = defineRespond();
+  const later = await harness(['yes', 'idea', 'Print ok.', 'own', 'Print OK', 'approve', 'stop'], args => {
+    // Without a correction, revision 1 is accepted.
+    if (args[1] === 'accept') return { id: definition, revision: 1, request: `/state/requests/idea-${definition}-r1.md`, digest: digest(briefs[0]!), base: projectCheck.base };
+    return saved.respond(args);
+  });
+  try {
+    assert.ok(later.commands().includes(`define accept --definition ${definition} --revision 1 --digest ${digest(briefs[0]!)}`));
+    assert.equal(saved.inputs[1]!.text, JSON.stringify({ schemaVersion: 1, answers: [{ answer: 'Print OK', recommended: false }] }));
+    assert.ok(!later.commands().some(line => line.startsWith('prepare')));
+    assert.ok(later.text().includes(`The request is saved: /state/requests/idea-${definition}-r1.md`));
+  } finally { await later.cleanup(); }
+});
+
 test('the guide offers saved requests, newest first, by their title', async () => {
   const respond = (args: string[]) => args[0] === 'doctor' ? readiness() : args[0] === 'status' ? (args.length > 1 ? { id, state: 'requested', next: [] } : { runs: [] }) : args[0] === 'project' ? projectCheck : args[0] === 'prepare' ? { id, reused: false } : new Error('unexpected');
   const setup = async (state: string) => {
-    const folder = join(state, 'requests'); await mkdir(folder, { recursive: true });
+    const folder = join(state, 'requests'); await mkdir(folder, { mode: 0o700 });
     await writeFile(join(folder, 'old.md'), '# Request: the old slice\n\n# Goal\nOld.\n'); await utimes(join(folder, 'old.md'), 1000, 1000);
     await writeFile(join(folder, 'new.md'), '# Goal\nNew.\n'); await utimes(join(folder, 'new.md'), 2000, 2000);
     await writeFile(join(folder, 'empty.md'), REQUEST_TEMPLATE);
@@ -245,14 +326,29 @@ test('the guide offers saved requests, newest first, by their title', async () =
     await symlink(join(folder, 'old.md'), join(folder, 'link.md'));
   };
   let offered: Choice<string>[] = [];
-  const h = await harness(['yes', choices => { offered = choices; return choices[1]!.value; }, 'stop'], respond, { setup });
+  const h = await harness(['yes', choices => { offered = choices; return choices[2]!.value; }, 'stop'], respond, { setup });
   try {
     const folder = join(h.state, 'requests');
-    assert.deepEqual(values(offered), [join(folder, 'new.md'), join(folder, 'old.md'), 'file', 'write', 'stop']);
-    assert.deepEqual(offered.slice(0, 2).map(choice => choice.label), ['Use new.md', 'Use the old slice']);
+    // "Describe your idea" is the first choice; the saved requests follow it.
+    assert.deepEqual(values(offered), ['idea', join(folder, 'new.md'), join(folder, 'old.md'), 'file', 'write', 'stop']);
+    assert.deepEqual(offered.slice(1, 3).map(choice => choice.label), ['Use new.md', 'Use the old slice']);
     assert.deepEqual(offered.find(choice => choice.value === 'file')?.label, 'Use another request file');
     assert.ok(h.commands().includes(`prepare --request ${join(folder, 'old.md')}`));
     assert.ok(!h.questions.includes('Path of the request file'));
+  } finally { await h.cleanup(); }
+});
+
+test('a linked requests folder is not read', async () => {
+  const respond = (args: string[]) => args[0] === 'doctor' ? readiness() : args[0] === 'status' ? { runs: [] } : args[0] === 'project' ? projectCheck : new Error('unexpected');
+  const setup = async (state: string) => {
+    const elsewhere = join(state, 'elsewhere'); await mkdir(elsewhere, { mode: 0o700 });
+    await writeFile(join(elsewhere, 'other.md'), '# Other\n'); await symlink(elsewhere, join(state, 'requests'));
+  };
+  let offered: Choice<string>[] = [];
+  const h = await harness(['yes', choices => { offered = choices; return 'stop'; }], respond, { setup });
+  try {
+    assert.deepEqual(values(offered), ['idea', 'file', 'write', 'stop']);
+    assert.match(h.text(), /The saved requests are not shown: .*never a link/);
   } finally { await h.cleanup(); }
 });
 
@@ -266,7 +362,7 @@ test('a request title is its first heading, not a template section', () => {
 test('without saved requests the guide asks for a path', async () => {
   let offered: Choice<string>[] = [];
   const h = await harness(['yes', choices => { offered = choices; return 'stop'; }], args => args[0] === 'doctor' ? readiness() : args[0] === 'status' ? { runs: [] } : projectCheck);
-  try { assert.deepEqual(values(offered), ['file', 'write', 'stop']); assert.equal(offered[0]!.label, 'Use a request file'); } finally { await h.cleanup(); }
+  try { assert.deepEqual(values(offered), ['idea', 'file', 'write', 'stop']); assert.equal(offered[1]!.label, 'Use a request file'); } finally { await h.cleanup(); }
 });
 
 function terminal(pager: (text: string) => Promise<boolean> = async () => false, env: NodeJS.ProcessEnv = {}) {

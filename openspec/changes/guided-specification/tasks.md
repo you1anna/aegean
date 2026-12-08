@@ -2,6 +2,7 @@
 
 Status: **proposed, not approved.** This revision changes planning artifacts only; no implementation task is complete.
 The checked historical decision task below records earlier work, not approval of this revised plan.
+On 8 December 2026 the operator approved [slice 1](slice-1-plan.md) for implementation: idea, at most five questions, one brief and one correction. These tasks do not record it as complete.
 
 The [proposal](proposal.md) defines the first slice. The [design](design.md) owns technical decisions and evaluation.
 Each implementation PR must include its tests and affected documentation. No live model call, installation or pilot is authorised here.

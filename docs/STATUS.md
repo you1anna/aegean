@@ -14,6 +14,7 @@ This summary separates source behaviour from live evidence. Dated entries below 
 | Build, verification and review | Implemented with synthetic checks. Complete live delivery remains unaccepted. | [Test coverage](TESTING.md#what-the-tests-cover) and dated source results below. |
 | Isolation | The VM design replaces a host process boundary that failed containment. Each release needs native qualification. | [Execution boundaries](ARCHITECTURE.md#execution-boundaries) and [acceptance](ACCEPTANCE.md). |
 | Installed release | A source merge does not update either host. Inspect the installed identity before use. | [Source and installed versions](ENGINEERING.md#source-and-installed-versions). |
+| Request from an idea | Slice 1 of the guided specification is implemented with synthetic checks. No real call has used it. | [Describe an idea](OPERATIONS.md#describe-an-idea) and the 8 December entry below. |
 | secondary Mac | Installation and acceptance remain unverified in these records. | [Acceptance contract](ACCEPTANCE.md). |
 
 For a design walkthrough, read [architecture](ARCHITECTURE.md). For live work, use [operations](OPERATIONS.md) and the installed host checks.
@@ -24,6 +25,21 @@ Expand the record for the result under review. Older installation and branch not
 
 <details>
 <summary>Source checks, host observations and trial history</summary>
+
+## 8 December 2026: Describe an idea (slice 1 of the guided specification)
+
+The operator approved [slice 1](../openspec/changes/guided-specification/slice-1-plan.md) on 8 December 2026. The source is on a branch for a human-reviewed PR.
+The guide request step has a new first choice, "Describe your idea". The operator types an idea and confirms up to 3 Claude calls.
+Claude asks at most five questions, each with a recommended answer. Aegean shows a brief, and the operator approves it or corrects it one time.
+The approved brief becomes a saved request. `prepare` checks its exact bytes and the base commit. The Scout and its policy did not change.
+Independent plan review: six rounds with Codex. The sixth round found three defects in acceptance, and the plan corrects them. No round approved the final plan.
+Checks with the pinned Node runtime: `npm run check` and `npm test` passed, with 280 TypeScript tests and 26 script tests. `npm ci` did not run, because the dependencies did not change.
+In each of the three fix rounds, each new guard was removed in turn, and a test failed each time. Some guards changed in a later round; the final suite tests them.
+Two fresh Codex inspections of the code found faults, and the fixes have tests. The fixes after the second inspection have no independent inspection.
+Not established: no real Claude call and no operator has used the route. No installed release has it.
+
+Next step: the operator reviews and merges the PR, installs the release and runs `aegean qualify`.
+Then the operator does one authorised pass from an idea to a saved request, with at most 3 calls, and stops before `prepare`. Capture the console output and write a pilot note.
 
 ## 5 December 2026: Next step is one complete run
 
@@ -81,7 +97,7 @@ Then the operator runs the canary again, with the limits of the 25 November entr
 The [guided specification proposal](../openspec/changes/guided-specification/proposal.md) is a plan only. It is not approved, and no source changed.
 It plans a one-page review, plain technical English in the Scout prompt, a guided request, Scout questions before the draft and answers at the review.
 Basis: the `trial-05` contract had 5,024 words, and the authorisation expired 19 minutes into the review.
-On 26 November 2026 the operator answered the [open decisions](../openspec/changes/guided-specification/design.md#open-decisions-for-the-operator).
+On 26 November 2026 the operator answered the [open decisions](../openspec/changes/guided-specification/design.md#earlier-operator-decisions).
 The canary below runs first, to give a baseline. The summary page will give the first sentence of each requirement.
 
 ## 25 November 2026: Protected-case rules, Builder file writes and pilot limits

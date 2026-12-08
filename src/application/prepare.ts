@@ -14,10 +14,22 @@ import { initializeBudget } from './usage-budget.js';
 import { loadLocalRun, type LocalRun } from './run-record.js';
 import { quiescentResources, releaseQuiescentPermits } from './ownership.js';
 
-export async function prepareRun(repo: string, request: string, signal: AbortSignal) {
+/**
+ * The text of an approved request file. The digest is of the bytes read, and the text keeps every byte, also a byte order mark,
+ * so that the digest of the text is the same.
+ */
+export function approvedRequest(bytes: Buffer, expected: string): string {
+  if (digest(bytes) !== expected) throw new Error('the request file differs from the approved request');
+  try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
+  catch { throw new Error('the request file is not valid UTF-8'); }
+}
+/** With `expect`, the request and the project base must be the approved ones; the check comes before any write or ledger use. */
+export async function prepareRun(repo: string, request: string, signal: AbortSignal, expect?: { digest: string; base: string }) {
   signal.throwIfAborted();
   if (!request.trim() || Buffer.byteLength(request)>60_000) throw new Error('request must contain 1–60000 bytes');
+  if (expect && digest(request)!==expect.digest) throw new Error('the request file differs from the approved request');
   const checked=await checkProject(repo,signal);const host=await hostConfig();
+  if (expect && checked.base!==expect.base) throw new Error('the project base changed after the brief was approved; start a new idea');
   const ledger=new GitLedger(host.controlRemote);
   const key=digest(JSON.stringify({host:host.host,repo:checked.repo,request:digest(request),base:checked.base,policy:checked.projectPolicy}));
   await prepareState();const intents=join(stateRoot(),'preparations');await mkdir(intents,{recursive:true,mode:0o700});
@@ -33,6 +45,7 @@ export async function prepareRun(repo: string, request: string, signal: AbortSig
     if(['archived','cancelled','escalated'].includes(run.state))throw new Error(`matching request already ended as ${run.state}: ${id}; revise the request for a new run`);
     const local=await loadLocalRun(join(stateRoot(),'runs',id));
     if(run.host!==host.host||local.base!==checked.base||digest(await readFile(local.sourceRequest,'utf8'))!==digest(request))throw new Error('preparation identity differs');
+    if(expect&&digest(await readBoundedEvidenceFile(local.sourceRequest,60_000))!==expect.digest)throw new Error('the existing run request differs from the approved request');
     if(local.generation===0){
       try{process.kill(intent.pid,0);throw new Error(`preparation ${id} is still active; retry after its owner stops`);}catch(e){if((e as NodeJS.ErrnoException).code!=='ESRCH')throw e;}
       if(run.state!=='requested'||!intent.run||!isDeepStrictEqual(run,intent.run)||!state.owners[id]||state.owners[id]!.host!==host.host||!await quiescentResources(join(stateRoot(),'runs',id)))throw new Error('uncertain preparation differs from its exact requested intent; manual review required');

@@ -4,7 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { digest } from '../domain/digest.js';
 import type { Approver } from '../domain/config.js';
 
-export type DecisionAction = 'approve' | 'publish' | 'pilot' | 'revise' | 'migrate-control';
+/** Every human decision. The decision record schema reads this list. */
+export const DECISION_ACTIONS = ['approve', 'publish', 'pilot', 'revise', 'migrate-control', 'define'] as const;
+export type DecisionAction = typeof DECISION_ACTIONS[number];
 export interface HumanDecision {
   schemaVersion: 1; id: string; action: DecisionAction; run: string;
   actor: Approver; binding: string; decidedAt: number;

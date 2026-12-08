@@ -5,9 +5,9 @@ import type { TaskScope } from '../domain/model-policy.js';
 import type { Project } from '../domain/config.js';
 import { POLICY } from '../domain/workflow-policy.js';
 import { scoutPrefix } from '../domain/scout.js';
-/** All reads use committed Git objects through the candidate-safe adapter. */
-export async function sourceContext(repo: string, task: TaskScope, limit: number, includeOptional = true) {
-  const commit = await candidateGitChecked(['rev-parse', 'HEAD'], { cwd: repo });
+/** All reads use committed Git objects through the candidate-safe adapter. Without `at`, the context is the commit at HEAD. */
+export async function sourceContext(repo: string, task: TaskScope, limit: number, includeOptional = true, at?: string) {
+  const commit = at ?? await candidateGitChecked(['rev-parse', 'HEAD'], { cwd: repo });
   const records = (await candidateGitChecked(['ls-tree', '-rz', commit], { cwd: repo })).split('\0').filter(Boolean).map(record => { const separator = record.indexOf('\t'); return { path: record.slice(separator + 1), mode: record.slice(0, 6), object: record.slice(12, separator) }; });
   const names = records.map(record => record.path).sort();
   const metadata = new Map(records.map(record => [record.path, record]));
@@ -33,9 +33,9 @@ export async function sourceContext(repo: string, task: TaskScope, limit: number
   return { ...result, commit, sourceObjects: selected.map(path => metadata.get(path)!), omitted: [...omitted, ...result.manifest.filter(p => !p.included).map(p => p.path)] };
 }
 /** The complete Scout prompt. The run and the project check preview both use this function. */
-export async function scoutContext(repo: string, project: Project, request: string) {
+export async function scoutContext(repo: string, project: Project, request: string, at?: string) {
   if (!project.modelExecution) throw new Error('explicit modelExecution policy required');
   const limit = POLICY.models.roles.scout.inputBytes, prefix = scoutPrefix(request, project);
-  const source = await sourceContext(repo, project.modelExecution.task, limit - Buffer.byteLength(prefix) - 256);
+  const source = await sourceContext(repo, project.modelExecution.task, limit - Buffer.byteLength(prefix) - 256, true, at);
   return { source, limit, prompt: prefix + source.text + `\nContext limit: ${limit} bytes; omitted ${source.omitted.length} files.\n` };
 }

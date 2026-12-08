@@ -324,7 +324,8 @@ The guide does these steps in sequence:
    For qualification, that command is `aegean qualify`. The guide then checks the host again.
 2. It reads the runs. If this host has an unfinished run, you can continue that run.
 3. It checks the project and lists the committed files that the Scout reads.
-4. It takes the request from a file, or it opens your editor (`VISUAL` or `EDITOR`) on a new private request file.
+4. It takes the request. To make the request from an idea, select "Describe your idea", as [Describe an idea](#describe-an-idea) tells.
+   You can also use a file, or open your editor (`VISUAL` or `EDITOR`) on a new private request file.
    It lists the five newest requests in its `requests/` folder, by their first heading. To use another file, give its path.
 5. It prepares the run. If the release has no full acceptance, it asks for the pilot limits and starts the authorisation.
    It refuses limits that cannot finish a run, as [configuration files](#configuration-files) describes. It does not offer saved limits of that kind.
@@ -357,6 +358,59 @@ The guide needs an interactive terminal. An agent must not operate it; a pipe or
 Tested: the synthetic suite and pseudo-terminal sessions with synthetic text. One real pilot project run used the earlier guide, to the specification review.
 No real run used the pager, the file paths, the remaining-time line or the warning for a draft that is not complete.
 No path link was opened in a real terminal.
+
+### Describe an idea
+
+Use this route if you have an idea but no request file. Aegean asks questions about the idea and writes a short brief.
+The brief that you approve becomes the request file.
+The route needs passing prerequisite evidence for this host and release, as a pilot run does. If `doctor` shows a failed `pilot-prerequisites` check, run `aegean qualify` first.
+
+1. In the request step of the guide, select "Describe your idea".
+2. Type the idea in one line of 1 to 1000 characters.
+3. Read the authorisation. Then type the confirmation yourself.
+   It allows up to 3 Claude calls for this idea, for 4 hours. It binds the host, the repository, the base commit, the committed project policy, the idea and the installed release.
+4. Answer each question. The guide shows a recommended answer and the reason for each question.
+   Select "Accept the recommendation", or select "Give my own answer" and type one line.
+5. Read the brief. The guide shows the exact text that becomes the request.
+6. Select "Approve this brief", "Correct the brief" or "Stop here". You can correct the brief one time. A correction uses the third call.
+7. After the approval, select "Prepare the run" or "Stop here; the request is saved".
+
+If Claude has no questions, the guide goes directly to the brief.
+The calls use the model profile of the Scout. They read the idea, your answers and the committed files that the Scout reads, at the confirmed base commit.
+The calls make no change to the project. Claude writes only the text of the brief fields.
+Aegean writes the headings and the Decisions section, which lists each question with its answer and the correction.
+
+Aegean saves the approved brief as `requests/idea-<ID>-r<N>.md`, with mode 0600. The guide then lists it with the saved requests.
+To prepare the run, the guide gives `prepare` the digest of the brief and the base commit.
+`prepare` refuses a request file with other bytes, or a project base that changed after the approval.
+
+If a call fails, stops or returns an answer that is not usable, the idea ends. The idea also ends if the brief does not fit the Scout context.
+An ended idea allows no further call, and its usage stays recorded. To start again, describe the idea again. This needs a new confirmation.
+If a step fails, the guide shows the error and its recovery advice, then returns to the request step. The error tells whether the idea ended. The guide does not continue an idea.
+If the project policy, the base commit or the installed release changes, the next call is refused. The next call is also refused after the authorisation expires.
+
+You can also do the steps without the guide:
+
+```sh
+aegean define start --idea FILE
+aegean define questions --definition ID
+aegean define brief --definition ID --answers FILE
+aegean define revise --definition ID --correction FILE
+aegean define accept --definition ID --revision N --digest HEX
+aegean prepare --request FILE --expect-digest HEX --expect-base SHA
+```
+
+Give each input as a private file (mode 0600). Aegean refuses a file that other users can read. The idea and the correction are one line of text.
+The answers file is JSON, with one answer for each saved question, in sequence: `{"schemaVersion":1,"answers":[{"answer":"ok","recommended":true}]}`.
+`define start` needs an interactive terminal for the confirmation.
+If you repeat a command with the same input, it returns the saved result and makes no call. Run each command in the project folder of the idea.
+
+Aegean keeps each idea in `~/.local/state/aegean/definitions/def-<ID>/`.
+The folder holds the idea, the confirmation, the questions, the answers, the correction, each brief and the usage records.
+For each call, `contexts/` records the project files that the call read and the files that it left out, without the prompt text.
+The guide writes its input files in `~/.local/state/aegean/ideas/` and deletes each file after the command.
+
+Tested: the synthetic suite, with a fake Claude CLI. No real Claude call and no operator has used this route.
 
 ### Prepare the project and the request
 
@@ -604,6 +658,13 @@ Recovery rejects a live coordinator. It also rejects a lock with no owner record
 which can mean that a process has just started. An absent owner record needs a
 separate process audit. Never race a new process by deleting its marker.
 Read status before an explicit resume.
+
+### Stopped idea
+
+If a process stops during a `define` call, the idea keeps its lock. The next command for that idea is refused.
+Start a new idea. The stopped idea stays charged for its call.
+A provider process can continue after Aegean stops. Before host recovery, make sure that the stopped command has no `claude` process that is still active.
+The stopped command can also keep a host activity record, which blocks an upgrade. To remove the record, run `aegean verifier recover --confirm-stopped`.
 
 ### Verifier cleanup
 

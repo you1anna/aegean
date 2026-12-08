@@ -51,6 +51,7 @@ aegean guide
 ![The aegean guide start screen. It shows the Aegean logo, the guide introduction and the aegean doctor host check. All host checks pass, and the last line states that this release is not accepted.](docs/images/aegean-guide.png)
 
 The guide covers the host check, the project check, the request, the pilot authorisation and the specification review.
+At the request step, you can [describe an idea](docs/OPERATIONS.md#describe-an-idea) instead of a request file. Aegean then asks questions and writes a brief for your approval.
 It shows each command before it runs it. See the [workflow](docs/WORKFLOW.md) for later stages.
 
 | Read next | Purpose |

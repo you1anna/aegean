@@ -44,6 +44,7 @@ Do not repeat a passing full suite against unchanged source without a reason.
 | Concurrent ownership and stale owner rejection | [Ledger permits](../test/ledger-permits.test.ts) and [ownership recovery](../test/ownership.test.ts). |
 | Interrupted effects, imports and publication | [Coordinator](../test/coordinator.test.ts), [Builder import](../test/builder-import.test.ts) and [process recovery](../test/process-recovery.test.ts). |
 | Git hooks, filters and configuration isolation | [Git safety](../test/git-safety.test.ts). |
+| Request from an idea: the typed confirmation, the call limit, stage refusals, display-safe fields, exact request bytes and file publication without replacement | [Definition](../test/definition.test.ts) and [guide](../test/guide.test.ts). |
 | Layer import rules and import cycles | [Architecture](../test/architecture.test.ts). |
 | Release installation | [Installation](../test/installation.test.ts). |
 | Host, release and policy identities invalidate old evidence | [Acceptance](../test/acceptance.test.ts). |

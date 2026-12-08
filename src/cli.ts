@@ -12,7 +12,8 @@ import { qualifyHost } from './application/qualification.js';
 import { decide } from './application/decision-commands.js';
 import { migrateControl } from './application/control-migration.js';
 import { recover } from './application/recovery.js';
-import { prepareRun } from './application/prepare.js';
+import { approvedRequest, prepareRun } from './application/prepare.js';
+import { startDefinition, askQuestions, draftBrief, reviseBrief, acceptBrief } from './application/definition.js';
 import { checkProject, agentContext } from './application/project-check.js';
 import { releaseInfo, authCommand, verifierCommand } from './application/operator.js';
 import { parsePilotLimits } from './domain/pilot-limits.js';
@@ -44,13 +45,13 @@ async function dispatch(args: string[], report: (line: string) => void = line =>
   let log: OperatorLog | undefined;
   let hostRelease: (()=>Promise<void>) | undefined;
   try {
-    if (['start','prepare','resume','cancel','recover','publish'].includes(args[0] ?? '')) {
+    if (['start','prepare','resume','cancel','recover','publish','define'].includes(args[0] ?? '')) {
       log = new OperatorLog(); setOperatorLog(log);
       const installed=await releaseInfo(root).catch(()=>undefined);
       log.event('begin', {command: args[0]!, ...(installed?.sourceCommit ? {release:installed.sourceCommit} : {})});
       report(`Private diagnostic log: ${log.path}`);
     }
-    if (['start','prepare','cancel','recover','approve','publish','authorize-pilot','revise'].includes(args[0] ?? '')) hostRelease=await reserveHost(stateRoot(),'execution',args[0]!);
+    if (['start','prepare','cancel','recover','approve','publish','authorize-pilot','revise','define'].includes(args[0] ?? '')) hostRelease=await reserveHost(stateRoot(),'execution',args[0]!);
     let result: unknown;
     switch (args[0]) {
       case 'guide': throw new Error('the guide cannot start from itself');
@@ -58,7 +59,20 @@ async function dispatch(args: string[], report: (line: string) => void = line =>
       case 'auth': result = await authCommand(root,args[1] ?? '',args[2],controller.signal); break;
       case 'verifier': result = await verifierCommand(args[1] ?? '',controller.signal,args.includes('--confirm-stopped')); break;
       case 'project': if(args[1] !== 'check') throw new Error('Usage: aegean project check'); { const check = await checkProject(process.cwd(),controller.signal); result = { ...check, agentContext: await agentContext(check.repo, check.project) }; break; }
-      case 'prepare': result = await prepareRun(process.cwd(),(await readBoundedEvidenceFile(resolve(required('--request')),60_000)).toString('utf8'),controller.signal); break;
+      case 'prepare': {
+        const bytes = await readBoundedEvidenceFile(resolve(required('--request')),60_000);
+        const expected = optional('--expect-digest');
+        if (!expected) { result = await prepareRun(process.cwd(),bytes.toString('utf8'),controller.signal); break; }
+        result = await prepareRun(process.cwd(),approvedRequest(bytes,expected),controller.signal,{digest:expected,base:required('--expect-base')}); break;
+      }
+      case 'define': switch (args[1]) {
+        case 'start': result = await startDefinition(root,process.cwd(),resolve(required('--idea')),controller.signal); break;
+        case 'questions': result = await askQuestions(root,process.cwd(),required('--definition'),controller.signal); break;
+        case 'brief': result = await draftBrief(root,process.cwd(),required('--definition'),resolve(required('--answers')),controller.signal); break;
+        case 'revise': result = await reviseBrief(root,process.cwd(),required('--definition'),resolve(required('--correction')),controller.signal); break;
+        case 'accept': result = await acceptBrief(process.cwd(),required('--definition'),Number(required('--revision')),required('--digest')); break;
+        default: throw new Error('Usage: aegean define start|questions|brief|revise|accept');
+      } break;
       case 'doctor': {
         const mode=optional('--require'); if(mode && !['prerequisites','full'].includes(mode)) throw new Error('--require must be prerequisites or full');
         const report=await doctor(root); result=report;
