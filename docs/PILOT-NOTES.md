@@ -32,7 +32,8 @@ here is fixed through the normal branch and PR, then linked from its entry.
 - Request: turn a one-sentence idea into a saved brief. The trial ends before run preparation.
 - Reached: the operator answered five questions and accepted each recommendation. The operator approved the first brief without a correction.
 - Saved request: 760 words and 4,516 bytes. The private request matched the approved brief byte for byte and had mode `0600`.
-- Outcome at 18:32 UTC: the request was saved. The session remained open at the final choice. No preparation or run existed for this idea.
+- Outcome: passed. The operator selected “Stop here; the request is saved”. The guide reported “The guide stopped.”
+- The recording contains no `aegean prepare` command. The local state contains no new preparation or run from this session.
 - Usage: both calls requested high effort and reported `claude-sonnet-5-5`. The receipts did not report the actual effort.
 - Questions took 12.641 seconds (13,164 input tokens, 649 cached, 1,462 output). The brief took 15.949 seconds (13,736 input, 1,450 cached, 2,161 output).
 - Findings: the narrow terminal cut off the project question, the key instructions and the selected answer. The task label also hid the elapsed time.
