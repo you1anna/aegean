@@ -22,6 +22,8 @@ export interface GuideUi {
   page(title: string, text: string): Promise<void>;
   /** Shows file paths for another program, such as an editor. Each path is complete on its own line. */
   paths(paths: string[]): void;
+  /** Shows a text exactly as given, without wrap or trim, for a text that the operator approves. */
+  verbatim(text: string): void;
 }
 /** The operator left the guide. A run keeps its recorded state. */
 export class GuideStop extends Error { constructor(readonly interrupted = false) { super('guide stopped'); } }

@@ -9,7 +9,7 @@ import { approvalFrom, assertApprover, resolveApprover, authenticatedApprover, a
 import { subscriptionEnvironment, claudeArgs } from '../src/adapters/agents.js';
 import { containerArgs, exportCommit } from '../src/adapters/verifier.js';
 import { reportedUsage } from '../src/adapters/usage.js';
-import { frozenProject, syntheticRun } from './helpers/runs.js';
+import { frozenProject, registerTestRun, syntheticRun } from './helpers/runs.js';
 const frozen = frozenProject();
 
 test('token accounting preserves unknown and reads provider-reported usage only', () => {
@@ -19,7 +19,7 @@ test('token accounting preserves unknown and reads provider-reported usage only'
   assert.deepEqual(reportedUsage('{"type":"started"}\n{"type":"turn.completed","usage":{"input_tokens":12,"output_tokens":3,"cached_input_tokens":5}}\n'), { input: 12, output: 3, cachedInput: 5 });
 });
 
-test('concurrent hosts cannot both acquire ownership; stale generations cannot publish', async () => {
+test('concurrent hosts cannot both acquire one repository permit; stale generations cannot publish', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'aegean-ledger-test-'));
   try {
     const remote = join(dir, 'remote.git'); const seed = join(dir, 'seed'); await mkdir(seed);
@@ -29,15 +29,18 @@ test('concurrent hosts cannot both acquire ownership; stale generations cannot p
     await checked('git', ['-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-m', 'seed'], { cwd: seed });
     await checked('git', ['push', remote, 'control'], { cwd: seed });
     const a = new GitLedger(remote); const b = new GitLedger(remote);
+    const first = syntheticRun({ id: 'run-a', host: 'host-a', repository: 'o/r', now: 0, frozen });
+    const second = syntheticRun({ id: 'run-b', host: 'host-b', repository: 'o/r', now: 0, frozen });
+    const firstGeneration = await registerTestRun(a, first), secondGeneration = await registerTestRun(b, second);
     const results = await Promise.allSettled([
-      a.acquire(syntheticRun({ id: 'run-a', host: 'host-a', repository: 'o/r', now: 0, frozen })),
-      b.acquire(syntheticRun({ id: 'run-b', host: 'host-b', repository: 'o/r', now: 0, frozen })),
+      a.resumeOwned(first.id, first.host, firstGeneration),
+      b.resumeOwned(second.id, second.host, secondGeneration),
     ]);
     assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
-    const state = await a.read(); assert.equal(Object.keys(state.runs).length, 1);
-    const owner = Object.values(state.owners)[0]!;
+    const state = await a.read(); assert.equal(Object.keys(state.repositories).length, 1);
+    const owner = state.repositories['o/r']!;
     await assert.rejects(a.owned(owner.run, owner.host, owner.generation + 1, r => r), /stale/);
-    await assert.rejects(b.acquire(syntheticRun({ id: 'run-c', host: 'host-c', repository: 'o/r', now: 0, frozen })), /no automatic takeover/);
+    await assert.rejects(registerTestRun(b, syntheticRun({ id: 'run-c', host: 'host-c', repository: 'o/r', now: 0, frozen })), /no automatic takeover/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 test('only exact current commands from the explicit stable human approver are accepted', () => {

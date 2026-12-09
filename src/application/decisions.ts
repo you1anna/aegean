@@ -2,11 +2,12 @@ import { lstat, mkdir, open, realpath } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { candidateGit, candidateGitChecked } from '../adapters/candidate-git.js';
+import { committedProjectPolicy, workingPolicyDigest } from '../adapters/project-policy.js';
 import { committedSpecDigest } from '../adapters/spec-artifact.js';
 import { treeDigest } from '../adapters/files.js';
 import { identityShape, readBoundedEvidenceFile, releaseIdentity } from '../adapters/acceptance-evidence.js';
-import { assertDecision, type HumanDecision } from '../adapters/human-decision.js';
-import { ApproverSchema, ProjectSchema, ReviewSchema, SuiteSchema, assertSupportedImage, type Project } from '../domain/config.js';
+import { DECISION_ACTIONS, assertDecision, type HumanDecision } from '../adapters/human-decision.js';
+import { ApproverSchema, ReviewSchema, SuiteSchema, assertSupportedImage, type Project } from '../domain/config.js';
 import { RUN_ID, assertRunPolicy, type Run } from '../domain/run.js';
 import { digest } from '../domain/digest.js';
 import { POLICY } from '../domain/workflow-policy.js';
@@ -30,25 +31,24 @@ export type SpecArtifact = z.infer<typeof SpecArtifactSchema>;
 export type PublicationArtifact = z.infer<typeof PublicationArtifactSchema>;
 export type RevisionArtifact = z.infer<typeof RevisionArtifactSchema>;
 export type LocalDecisionArtifact = SpecArtifact | PublicationArtifact | RevisionArtifact;
-export const DecisionSchema = z.object({ schemaVersion: z.literal(1), id: z.string().uuid(), action: z.enum(['approve', 'publish', 'pilot', 'revise', 'migrate-control']), run: z.string().max(128), actor: ApproverSchema, binding: hash, decidedAt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }).strict();
+export const DecisionSchema = z.object({ schemaVersion: z.literal(1), id: z.string().uuid(), action: z.enum(DECISION_ACTIONS), run: z.string().max(128), actor: ApproverSchema, binding: hash, decidedAt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }).strict();
 const RecordSchema = z.object({ decision: DecisionSchema, artifact: z.union([SpecArtifactSchema, PublicationArtifactSchema, RevisionArtifactSchema]), review: z.string().max(300_000).optional() }).strict();
 
 /** The raw committed project document is the single project-policy identity. */
 export async function frozenProject(local: LocalRun, run: Run, options: { allowMissingWorktree?: boolean } = {}): Promise<Project> {
   assertRunPolicy(run);
   if (local.id !== run.id) throw new Error('local run identity differs from its durable owner');
-  const result = await candidateGit(['show', `${local.base}:aegean.json`], { cwd: local.repo, maxBytes: 65_536 });
-  if (result.code !== 0 || result.interrupted || digest(result.stdout) !== run.projectPolicy) throw new Error('frozen project policy differs from the run');
+  const { project, projectPolicy } = await committedProjectPolicy(local.repo, local.base);
+  if (projectPolicy !== run.projectPolicy) throw new Error('frozen project policy differs from the run');
+  assertSupportedImage(project);
+  if (project.repository !== run.repository || project.approver.id !== run.approver.id) throw new Error('frozen repository or approver identity differs from the run');
   try {
-    const current = await readBoundedEvidenceFile(join(local.worktree, 'aegean.json'), 65_536);
-    if (digest(current) !== run.projectPolicy) throw new Error('candidate project policy changed');
+    if (await workingPolicyDigest(local.worktree) !== run.projectPolicy) throw new Error('candidate project policy changed');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !options.allowMissingWorktree || run.state !== 'requested') throw error;
-    try { await lstat(local.worktree); } catch (missing) { if ((missing as NodeJS.ErrnoException).code === 'ENOENT') return ProjectSchema.parse(JSON.parse(result.stdout)); throw missing; }
+    try { await lstat(local.worktree); } catch (missing) { if ((missing as NodeJS.ErrnoException).code === 'ENOENT') return project; throw missing; }
     throw error;
   }
-  const project = ProjectSchema.parse(JSON.parse(result.stdout)); assertSupportedImage(project);
-  if (project.repository !== run.repository || project.approver.id !== run.approver.id) throw new Error('frozen repository or approver identity differs from the run');
   return project;
 }
 

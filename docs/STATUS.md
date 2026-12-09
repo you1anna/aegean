@@ -10,11 +10,13 @@ This summary separates source behaviour from live evidence. Dated entries below 
 
 | Area | Recorded position | Evidence |
 | --- | --- | --- |
+| Request from an idea | An operator approved a brief and saved it as a private request in one live trial. | [Pilot note](PILOT-NOTES.md#idea-pass-01--pilot-project--8-december-2026). |
+| Review of a saved request | Synthetic terminal checks covered both stopping after review and preparing a run. A live trial of these choices remains open. | [Recorded checks](#saved-request-review-at-7274dd9) and [operations](OPERATIONS.md#review-a-saved-request). |
 | Specification review | Real drafts reached human review on the primary host. | [Pilot notes](PILOT-NOTES.md). |
-| Build, verification and review | Implemented with synthetic checks. Complete live delivery remains unaccepted. | [Test coverage](TESTING.md#what-the-tests-cover) and dated source results below. |
+| Build, verification and review | Synthetic tests exercise these stages. A complete live run through merge and archive remains outstanding. | [Test coverage](TESTING.md#what-the-tests-cover) and dated source results below. |
 | Isolation | The VM design replaces a host process boundary that failed containment. Each release needs native qualification. | [Execution boundaries](ARCHITECTURE.md#execution-boundaries) and [acceptance](ACCEPTANCE.md). |
 | Installed release | A source merge does not update either host. Inspect the installed identity before use. | [Source and installed versions](ENGINEERING.md#source-and-installed-versions). |
-| secondary Mac | Installation and acceptance remain unverified in these records. | [Acceptance contract](ACCEPTANCE.md). |
+| Secondary Mac | Installation and acceptance remain unverified in these records. | [Acceptance contract](ACCEPTANCE.md). |
 
 For a design walkthrough, read [architecture](ARCHITECTURE.md). For live work, use [operations](OPERATIONS.md) and the installed host checks.
 
@@ -24,6 +26,37 @@ Expand the record for the result under review. Older installation and branch not
 
 <details>
 <summary>Source checks, host observations and trial history</summary>
+
+## Saved request review at `7274dd9`
+
+In a 40-column terminal check, the default **Stop here** choice kept the saved request and made no preparation call.
+In an 80-column check, **Prepare the run** passed the reviewed digest and project revision once. Both checks used a synthetic request.
+
+All 332 tests passed. Claude approved the runtime changes after independent inspection.
+The final edits clarified two documents and made the failure checks more specific. All 37 guide tests then passed again.
+
+The next step is human review. After installation, an operator trial should check whether the choices and their effects are clear.
+
+## 8 December 2026: Describe an idea (slice 1 of the guided specification)
+
+The operator approved [slice 1](../openspec/changes/guided-specification/slice-1-plan.md) on 8 December 2026. The source is on a branch for a human-reviewed PR.
+The guide request step has a new first choice, "Describe your idea". The operator types an idea and confirms up to 3 Claude calls.
+Claude asks at most five questions, each with a recommended answer. Aegean shows a brief, and the operator approves it or corrects it one time.
+The approved brief becomes a saved request. `prepare` checks its exact bytes and the base commit. The Scout and its policy did not change.
+Independent plan review: six rounds with Codex. The sixth round found three defects in acceptance, and the plan corrects them. No round approved the final plan.
+Checks with the pinned Node runtime: `npm run check` and `npm test` passed, with 280 TypeScript tests and 26 script tests. `npm ci` did not run, because the dependencies did not change.
+In each of the three fix rounds, each new guard was removed in turn, and a test failed each time. Some guards changed in a later round; the final suite tests them.
+Two initial Codex inspections found faults in the code. The branch includes fixes and regression tests from both rounds.
+The operator installed and qualified the branch release on the primary host. The [pilot note](PILOT-NOTES.md#idea-pass-01--pilot-project--8-december-2026) records the live result.
+The trial covered questions, the first brief and approval. Corrections, failed calls and preparation from that brief have only synthetic coverage.
+The branch also fixes clipped menus and elapsed time on narrow terminals. A 40-column terminal check passed for the menu fix.
+On Node 26.12.1, `npm ci`, `npm run check` and `npm test` passed on the pilot follow-up. The suite passed all 310 tests.
+All 42 tests in the two affected files also passed with the final assertions. The documentation link check and `git diff --check` passed.
+Claude later approved the pilot follow-up and suggested clearer choice text, tests for keyboard navigation and narrower spinner output.
+A fresh Codex inspection of the feature found faults in call admission, private records, interruption, preparation and command arguments.
+Claude inspected those fixes and requested a change to cancellation after a successful save, plus guide, CLI and documentation corrections.
+The final fixes and their test results are in [PR #6](https://github.com/you1anna/aegean/pull/6).
+The installed pilot release predates these fixes. The branch still needs human review before merge.
 
 ## 5 December 2026: Next step is one complete run
 
@@ -81,7 +114,7 @@ Then the operator runs the canary again, with the limits of the 25 November entr
 The [guided specification proposal](../openspec/changes/guided-specification/proposal.md) is a plan only. It is not approved, and no source changed.
 It plans a one-page review, plain technical English in the Scout prompt, a guided request, Scout questions before the draft and answers at the review.
 Basis: the `trial-05` contract had 5,024 words, and the authorisation expired 19 minutes into the review.
-On 26 November 2026 the operator answered the [open decisions](../openspec/changes/guided-specification/design.md#open-decisions-for-the-operator).
+On 26 November 2026 the operator answered the [open decisions](../openspec/changes/guided-specification/design.md#earlier-operator-decisions).
 The canary below runs first, to give a baseline. The summary page will give the first sentence of each requirement.
 
 ## 25 November 2026: Protected-case rules, Builder file writes and pilot limits

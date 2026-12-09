@@ -10,7 +10,7 @@ import type { Run, HistoricalRun } from '../src/domain/run.js';
 import { transition } from '../src/domain/workflow.js';
 import { POLICY } from '../src/domain/workflow-policy.js';
 import { digest } from '../src/domain/digest.js';
-import { syntheticRun } from './helpers/runs.js';
+import { registerTestRun, startTestRun, syntheticRun } from './helpers/runs.js';
 
 async function fixture(initial: unknown = emptyLedger()) {
   const root = await mkdtemp(join(tmpdir(), 'aegean-permits-'));
@@ -33,34 +33,64 @@ const historical = (run: Run): HistoricalRun => {
 const generation = (state: Ledger, id: string) => state.owners[id]!.generation;
 const cancelled = (value: Run) => transition(value, { id: `cancel-${value.id}`, at: 2, type: 'cancel' });
 
+test('preparation checkpoints its generation before publication and cannot leak an execution permit',async()=>{
+  const f=await fixture();
+  try {
+    const requested=run('prepared');
+    await assert.rejects(f.ledger.registerPrepared(requested,async()=>{throw new Error('checkpoint unavailable');}),/checkpoint unavailable/);
+    assert.deepEqual(await f.ledger.read(),emptyLedger());
+    let checkpoint=0;
+    const interrupted=new GitLedger(f.remote,async(file,args,options)=>{
+      const result=await command(file,args,options);
+      if(args.includes('push')&&result.code===0) throw new Error('lost registration response');
+      return result;
+    });
+    await assert.rejects(interrupted.registerPrepared(requested,async generation=>{
+      assert.deepEqual(await f.ledger.read(),emptyLedger());
+      checkpoint=generation;
+    }),/lost registration response/);
+    const registered=await f.ledger.read();
+    assert.equal(registered.owners.prepared!.generation,checkpoint);
+    assert.deepEqual(registered.repositories,{});
+    const active=await f.ledger.resumeOwned('prepared','air',checkpoint);
+    await assert.rejects(f.ledger.registerPrepared(run('other'),async()=>assert.fail('occupied repository')),/repository permit active/);
+    assert.deepEqual(await f.ledger.read(),active);
+  } finally { await f.close(); }
+});
+
 test('different repositories can own permits after a real Git CAS race; same repository cannot', async () => {
   const f = await fixture();
   try {
     const a = new GitLedger(f.remote); const b = new GitLedger(f.remote);
-    const runs = [run('a', 'owner/a'), run('b', 'owner/b', 'mini')];
-    const raced = await Promise.allSettled([a.acquire(runs[0]!), b.acquire(runs[1]!)]);
+    const first = await registerTestRun(a, run('a', 'owner/a'));
+    const second = await registerTestRun(b, run('b', 'owner/b', 'mini'));
+    const grants = [() => a.resumeOwned('a', 'air', first), () => b.resumeOwned('b', 'mini', second)];
+    const raced = await Promise.allSettled(grants.map(grant => grant()));
     assert.ok(raced.some(result => result.status === 'fulfilled'));
     for (const [index, result] of raced.entries()) {
-      if (result.status === 'rejected') { assert.ok(result.reason instanceof Conflict); await f.ledger.acquire(runs[index]!); }
+      if (result.status === 'rejected') { assert.ok(result.reason instanceof Conflict); await grants[index]!(); }
     }
     const state = await f.ledger.read();
     assert.deepEqual(Object.keys(state.owners).sort(), ['a', 'b']); assert.equal(state.builder, null);
     assert.equal(state.repositories['owner/a']!.run, 'a'); assert.equal(state.repositories['owner/b']!.run, 'b');
-    await assert.rejects(f.ledger.acquire(run('same', 'owner/a', 'mini')), /repository.*active|repository.*permit/);
-    await assert.rejects(f.ledger.acquire(run('alias', 'Owner/A', 'mini')), /repository.*active|repository.*permit/);
-    await assert.rejects(f.ledger.acquire(run('a', 'owner/another')), /already exists/);
-    await assert.rejects(f.ledger.acquire(run('__proto__', 'owner/another')), /invalid control ledger/);
-    await assert.rejects(f.ledger.acquire({ ...run('old-policy', 'owner/another'), policy: '0.1.0' }), /policy differs/);
+    await assert.rejects(registerTestRun(f.ledger,run('same', 'owner/a', 'mini')), /repository.*active|repository.*permit/);
+    await assert.rejects(registerTestRun(f.ledger,run('alias', 'Owner/A', 'mini')), /repository.*active|repository.*permit/);
+    await assert.rejects(registerTestRun(f.ledger,run('a', 'owner/another')), /already exists/);
+    await assert.rejects(registerTestRun(f.ledger,run('__proto__', 'owner/another')), /invalid control ledger/);
+    await assert.rejects(registerTestRun(f.ledger,{ ...run('old-policy', 'owner/another'), policy: '0.1.0' }), /policy differs/);
+    await assert.rejects(registerTestRun(f.ledger,cancelled(run('ended'))), /requires a requested run/);
   } finally { await f.close(); }
 });
 
 test('same-repository and global Builder races have exactly one winner', async () => {
   const f = await fixture();
   try {
-    const raced = await Promise.allSettled([f.ledger.acquire(run('a')), new GitLedger(f.remote).acquire(run('b', 'owner/repo', 'mini'))]);
+    const a = await registerTestRun(f.ledger, run('a'));
+    const b = await registerTestRun(f.ledger, run('b', 'owner/repo', 'mini'));
+    const raced = await Promise.allSettled([f.ledger.resumeOwned('a', 'air', a), new GitLedger(f.remote).resumeOwned('b', 'mini', b)]);
     assert.equal(raced.filter(result => result.status === 'fulfilled').length, 1);
-    const state = await f.ledger.read(); const owner = Object.values(state.owners)[0]!;
-    const other = run('other', 'owner/other', 'mini'); const acquired = await f.ledger.acquire(other);
+    const state = await f.ledger.read(); const owner = state.repositories['owner/repo']!;
+    const other = run('other', 'owner/other', 'mini'); const acquired = await startTestRun(f.ledger, other);
     const claimed = await Promise.allSettled([
       f.ledger.claimBuilder(owner.run, owner.host, owner.generation),
       new GitLedger(f.remote).claimBuilder(other.id, other.host, generation(acquired, other.id)),
@@ -79,12 +109,12 @@ test('same-repository and global Builder races have exactly one winner', async (
 test('human waits release capacity; reacquisition fences old generations and preserves other permits', async () => {
   const f = await fixture();
   try {
-    const first = await f.ledger.acquire(run('a')); const old = generation(first, 'a');
+    const first = await startTestRun(f.ledger, run('a')); const old = generation(first, 'a');
     await f.ledger.claimBuilder('a', 'air', old);
     const waiting = await f.ledger.releasePermits('a', 'air', old);
     assert.equal(waiting.owners.a!.generation, old); assert.equal(waiting.repositories['owner/repo'], undefined); assert.equal(waiting.builder, null);
     assert.equal((await f.ledger.releasePermits('a', 'air', old)).revision, waiting.revision);
-    const other = await f.ledger.acquire(run('b', 'owner/repo', 'mini')); const otherGeneration = generation(other, 'b');
+    const other = await startTestRun(f.ledger, run('b', 'owner/repo', 'mini')); const otherGeneration = generation(other, 'b');
     await f.ledger.claimBuilder('b', 'mini', otherGeneration);
     await assert.rejects(f.ledger.resumeOwned('a', 'air', old), /repository.*active|repository.*permit/);
     await assert.rejects(f.ledger.owned('a', 'air', old, value => value), /repository.*permit/);
@@ -111,9 +141,9 @@ test('human waits release capacity; reacquisition fences old generations and pre
 test('terminal transitions clear only exact own permits and cannot rewrite run identity', async () => {
   const f = await fixture();
   try {
-    let state = await f.ledger.acquire(run('a', 'Owner/A'));
+    let state = await startTestRun(f.ledger, run('a', 'Owner/A'));
     assert.equal(state.runs.a!.repository, 'Owner/A'); assert.equal(state.repositories['owner/a']!.run, 'a');
-    const a = generation(state, 'a'); state = await f.ledger.acquire(run('b', 'owner/b', 'mini')); const b = generation(state, 'b');
+    const a = generation(state, 'a'); state = await startTestRun(f.ledger, run('b', 'owner/b', 'mini')); const b = generation(state, 'b');
     await f.ledger.claimBuilder('b', 'mini', b);
     await assert.rejects(f.ledger.owned('a', 'air', a, value => ({ ...value, repository: 'owner/b' })), /identity/);
     await assert.rejects(f.ledger.owned('a', 'air', a, value => { value.approver.id = 99; return value; }), /approver/);
@@ -134,7 +164,7 @@ test('legacy ledgers fail closed until explicit quiescent migration preserves re
   try {
     const oldHead = await checked('git', ['rev-parse', 'control'], { cwd: f.remote });
     await assert.rejects(f.ledger.read(), /migration|legacy/);
-    await assert.rejects(f.ledger.acquire(run('new')), /migration|legacy/);
+    await assert.rejects(registerTestRun(f.ledger, run('new')), /migration|legacy/);
     const migrated = await f.ledger.migrateQuiescent();
     assert.equal(migrated.schemaVersion, 2); assert.equal(migrated.revision, 9); assert.deepEqual(migrated.runs, history);
     assert.deepEqual(migrated.owners, {}); assert.deepEqual(migrated.repositories, {}); assert.equal(migrated.builder, null);
@@ -181,7 +211,7 @@ test('lost push response reconciles the accepted commit beneath a later descenda
     const result = await command(file, args, options);
     if (!lost && args.includes('push') && result.code === 0) {
       lost = true;
-      await f.ledger.acquire(run('b', 'owner/b', 'mini'));
+      await registerTestRun(f.ledger, run('b', 'owner/b', 'mini'));
       return { ...result, code: 1, stderr: 'synthetic response lost' };
     }
     return result;

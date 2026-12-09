@@ -2,8 +2,9 @@
 
 [Overview](../README.md) · [Workflow](WORKFLOW.md) · [Testing](TESTING.md) · [Status](STATUS.md)
 
-Aegean separates the contract, implementation and evidence. A deterministic coordinator controls each transition and external action.
-Models propose artifacts; code checks the gates; the human approves scope, publication and merge.
+Aegean separates request definition, specification, implementation and verification.
+The coordinator decides which action can run next. Model calls produce briefs, specifications, tests, code and review findings.
+You approve the brief if you start with an idea. You approve the specification and publication, then decide whether to merge.
 
 This page describes the source design. [Status](STATUS.md) records what trials established.
 
@@ -33,6 +34,7 @@ The verifier uses no model.
 
 | Role | Receives | Produces |
 | --- | --- | --- |
+| Request definition — Claude Code, Scout profile (optional, before a run) | The operator's idea and answers, project checks and the committed files that the Scout reads, at the confirmed base. | At most five questions, then a brief. Aegean writes the request text from the brief fields. |
 | Scout — Claude Code | Request, project checks and selected committed files. | Draft OpenSpec contract and review notes. |
 | Test Auditor — Claude Code | Approved requirements and public requirement IDs. No implementation context. | Protected input/output cases. |
 | Builder — Codex | Approved contract, candidate files, public checks and filtered repair feedback. | Candidate code. |
@@ -43,7 +45,7 @@ The verifier uses no model.
 The two Auditor tasks use separate, fresh calls. The reviewer sees the code deliberately; it does not receive the Builder's conversation.
 Independent context reduces shared assumptions. It does not prove that a model's tests or findings are correct.
 
-The [Scout module](../src/domain/scout.ts) and the [role prompts](../src/domain/prompts.ts) give the exact text of each role input.
+The [Scout module](../src/domain/scout.ts) and the [role prompts](../src/domain/prompts.ts) give the exact text of each role input. The [definition module](../src/domain/definition.ts) gives the text of the request definition calls.
 [Context assembly](../src/domain/context.ts) frames and limits the files in that input. The [Claude adapter](../src/adapters/agents.ts) disables tools and saved sessions.
 
 ## Protected verification
@@ -128,6 +130,8 @@ There is no general scheduler or background model polling.
 
 | Data | Owner |
 | --- | --- |
+| Idea, answers and brief revisions | Private definition records on the host. |
+| Request for the Scout | A private copy in the run record after preparation. |
 | Approved contract | Project OpenSpec files. |
 | Protected suite | Private verifier repository. |
 | Shared run state and permits | The verifier repository's separate `control` branch. |
@@ -142,6 +146,10 @@ A lost push response requires a remote read. Owner generations reject stale upda
 No timeout allows another host to take over automatically.
 
 ## Approval and evidence
+
+Brief approval saves the exact text the operator reviewed. For immediate preparation, the guide passes the brief digest and its base commit.
+If the operator reopens a saved request, the guide uses the text and project revision from that review.
+Preparation checks both before it creates or reuses a run. [Request preparation](../src/application/prepare.ts)
 
 Specification approval binds the exact contract. Publication approval binds the candidate, specification, protected suite and verification receipt.
 A revision invalidates the affected evidence and requires the relevant checks again.
@@ -166,7 +174,7 @@ An agent's success message is not verification evidence.
 
 | Boundary | Control |
 | --- | --- |
-| Scout and Auditor calls | No tools, restricted mode, fresh context and schema checks. |
+| Request definition, Scout and Auditor calls | No tools, restricted mode, fresh context and schema checks. |
 | Builder client on the host | Subscription authentication; candidate tools use a restricted bridge. |
 | Builder execution in the VM | Bounded snapshots supply files; validated import returns changes to the worktree. |
 | Verifier container | No network; read-only candidate and root filesystem; unprivileged user; no extra capabilities; CPU, memory, process and time limits. |

@@ -41,10 +41,10 @@ if (tool === 'claude' && args[0] === 'auth') { output({ loggedIn:true, authMetho
 if (tool === 'codex' && args[0] === 'login') { output('Logged in using ChatGPT'); process.exit(0); }
 if (tool === 'claude' || tool === 'codex') {
   const prompt = fs.readFileSync(0, 'utf8');
-  const role = tool === 'codex' ? 'builder' : prompt.includes('Act as Scout') ? 'scout' : prompt.includes('acceptance-test Auditor') ? 'auditor-tests' : 'auditor-review';
+  const role = tool === 'codex' ? 'builder' : prompt.includes('Act as the request planner') ? 'define-questions' : prompt.includes('Act as the request writer') ? 'define-brief' : prompt.includes('Act as Scout') ? 'scout' : prompt.includes('acceptance-test Auditor') ? 'auditor-tests' : 'auditor-review';
   const model = args[args.indexOf('--model')+1];
   const usage = { input_tokens:10, output_tokens:5, cache_read_input_tokens:0, cache_creation_input_tokens:0 };
-  log({ role, model, effort: tool === 'claude' ? args[args.indexOf('--effort')+1] : args.find(value => value.startsWith('model_reasoning_effort=')), ...(role === 'builder' || role === 'auditor-review' ? { prompt } : {}) });
+  log({ role, model, effort: tool === 'claude' ? args[args.indexOf('--effort')+1] : args.find(value => value.startsWith('model_reasoning_effort=')), ...(role === 'builder' || role === 'auditor-review' || role.startsWith('define-') ? { prompt } : {}), ...(scenario.hangRole === role ? { pid: process.pid } : {}) });
   if (scenario.quotaRole === role) { output({ type: tool === 'claude' ? 'result' : 'turn.completed', model, usage }); fail('synthetic subscription quota exhausted'); }
   if (scenario.hangRole === role) { setInterval(() => {}, 1000); }
   else if (role === 'builder') {
@@ -74,8 +74,9 @@ if (tool === 'claude' || tool === 'codex') {
     if(execution.code!==0||execution.interrupted) fail('fixture VM command failed: '+execution.stderr);
     output(JSON.stringify({ type:'turn.completed', model, usage: scenario.missingUsage === role ? undefined : usage }) + '\n');
   } else {
-    const data = role === 'scout' ? { proposal:'## Why\nSynthetic fixture\n## What Changes\nReturn ok', requirements:'## ADDED Requirements\n### Requirement: Output\nThe CLI SHALL output ok.\n#### Scenario: Run\n- **WHEN** invoked\n- **THEN** output ok', design:'Synthetic design', tasks:'- [ ] Implement output', verification:'The check command runs the CLI and compares its output.', coverage:['Return ok: Requirement Output'], constraints:[], openQuestions:['Synthetic open question'], allowedPaths:['app.cjs', 'large.js'] } : role === 'auditor-tests' ? { schemaVersion:2, spec:run().spec, cases:[{ input:'', stdout:'ok', exit:0, requirement:'R001' }] } : { outcome:scenario.reviewOutcome ?? 'pass', findings:scenario.reviewFindings ?? [] };
-    output({ type: 'result', model, result: scenario.malformedRole === role ? 'malformed JSON' : JSON.stringify(data), usage: scenario.missingUsage === role ? undefined : usage });
+    const brief = { title:'Print ok', goal:'The CLI prints ok so that the canary has one observable result.', limits:['Change only app.cjs.'], tests:['Empty stdin prints ok and exits 0.'], outOfScope:[] };
+    const data = role === 'define-questions' ? (scenario.defineQuestions ?? { questions:[{ question:'Which output?', recommendation:'ok', reason:'The verifier compares stdout.' }] }) : role === 'define-brief' ? (prompt.includes('CORRECTION:') ? (scenario.defineRedraft ?? { ...brief, title:'Print ok, corrected' }) : (scenario.defineBrief ?? brief)) : role === 'scout' ? { proposal:'## Why\nSynthetic fixture\n## What Changes\nReturn ok', requirements:'## ADDED Requirements\n### Requirement: Output\nThe CLI SHALL output ok.\n#### Scenario: Run\n- **WHEN** invoked\n- **THEN** output ok', design:'Synthetic design', tasks:'- [ ] Implement output', verification:'The check command runs the CLI and compares its output.', coverage:['Return ok: Requirement Output'], constraints:[], openQuestions:['Synthetic open question'], allowedPaths:['app.cjs', 'large.js'] } : role === 'auditor-tests' ? { schemaVersion:2, spec:run().spec, cases:[{ input:'', stdout:'ok', exit:0, requirement:'R001' }] } : { outcome:scenario.reviewOutcome ?? 'pass', findings:scenario.reviewFindings ?? [] };
+    output({ type: 'result', model: scenario.otherModelRole === role ? 'synthetic-other-model' : model, result: scenario.malformedRole === role ? 'malformed JSON' : JSON.stringify(data), usage: scenario.missingUsage === role ? undefined : usage });
   }
 } else if (tool === 'gh') {
   if (args[0] === 'pr' && args[1] === 'list') output(fs.existsSync(path.join(home,'pr.json')) ? [{number:1}] : []);

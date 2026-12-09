@@ -1,4 +1,4 @@
-import { readFile, access } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { candidateGit, candidateGitChecked } from '../adapters/candidate-git.js';
@@ -7,7 +7,7 @@ import { digest, identity } from '../domain/digest.js';
 import { POLICY } from '../domain/workflow-policy.js';
 import { TERMINAL_STATES, assertRunPolicy, isTerminal, type Event, type Run } from '../domain/run.js';
 import { selectModel, type ModelRole, type ModelProfile } from '../domain/model-policy.js';
-import { assertSupportedImage, type Project } from '../domain/config.js';
+import type { Project } from '../domain/config.js';
 import { responseFault } from '../domain/scout.js';
 import { promptRecord } from '../domain/context.js';
 import toolchain from '../../toolchain.json' with { type: 'json' };
@@ -51,8 +51,6 @@ export class RunSession {
   #run: Run | undefined;
   /** Set by `open`. */
   project!: Project;
-  /** The frozen `aegean.json` text, set by `open`. */
-  originalProject!: string;
   ordinaryReady = false;
   readonly specDir: string;
   constructor(
@@ -84,13 +82,7 @@ export class RunSession {
       if (branch.code === 0 && await candidateGitChecked(['rev-parse', local.branch], { cwd: local.repo }) !== local.base) throw new Error('interrupted worktree branch differs from frozen base');
       await candidateGitChecked(['worktree', 'add', ...(branch.code === 0 ? [] : ['-b', local.branch]), local.worktree, branch.code === 0 ? local.branch : local.base], { cwd: local.repo });
     }
-    const original = await candidateGit(['show', `${local.base}:aegean.json`], { cwd: local.repo });
-    if (original.code !== 0) throw new Error('cannot read frozen project configuration');
-    this.originalProject = original.stdout;
-    if (digest(this.originalProject) !== this.run.projectPolicy) throw new Error('frozen project policy differs from run identity');
-    if (await readFile(join(local.worktree, 'aegean.json'), 'utf8') !== this.originalProject) throw new Error('project configuration changed after run creation');
     this.project = await frozenProject(local, this.run);
-    assertSupportedImage(this.project);
     if (this.run.spec && !['spec-drafted', 'merged', 'archived'].includes(this.run.state) && await treeDigest(this.specDir) !== this.run.spec) throw new Error('approved specification changed; restore it or cancel and request a new approval');
     const readiness = await doctor(this.root); this.ordinaryReady = readiness.fullWorkflowReady;
     if (!OUTSIDE_EXECUTION.includes(this.run.state)) {

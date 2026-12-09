@@ -10,7 +10,7 @@ import { TokenPolicySchema, type TokenPolicy } from '../domain/model-policy.js';
 import { identity } from '../domain/digest.js';
 import { reserveTokens, settleTokens, tokenStatus, type TokenLedger } from '../domain/token-budget.js';
 import { CallIdentitySchema, settleModelUsage, type ModelCall } from './model-call.js';
-import { roleResult } from './role-result.js';
+import { claimRoleEffect, completeRoleEffect, roleResult, type RoleRecord } from './role-result.js';
 const integer = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const Budget = z.object({ schemaVersion: z.literal(1), policyIdentity: z.string(), tokenPolicy: TokenPolicySchema.optional(), reservations: z.record(z.string().regex(/^[\w-]+$/), z.object({ kind: z.enum(['model', 'execution']), timeoutMs: integer.positive(), durationMs: integer.optional(), call: CallIdentitySchema.optional(), allowance: integer.positive().optional(), consumed: integer.optional() }).strict()) }).strict().superRefine((value, context) => {
   if (value.tokenPolicy && Object.values(value.reservations).some(item => item.kind === 'model' && (!item.call || item.allowance === undefined))) context.addIssue({ code: 'custom', message: 'model token reservation is incomplete' });
@@ -39,6 +39,7 @@ async function budgetedEffect(dir: string, key: string, timeoutMs: number, maxCa
   if (kind === 'model' && !call) throw new Error('model identity required before execution');
   if (call) await call.assertOwned();
   const release = await executionLock(dir, 'budget-lock');
+  let freshEffect: RoleRecord | undefined;
   try {
     const value = await read(dir);
     if (call && identity(value.tokenPolicy) !== call.budgetIdentity) throw new Error('token budget policy differs from frozen project');
@@ -55,8 +56,11 @@ async function budgetedEffect(dir: string, key: string, timeoutMs: number, maxCa
         if (kind === 'model' && value.tokenPolicy) throw new Error('model identity required before token admission');
         value.reservations[key] = { kind, timeoutMs };
       }
+      // A definition repeats a successful command from its checked output file. It never replays an effect.
+      if (call?.role === 'define') freshEffect = await claimRoleEffect(dir, key, timeoutMs);
       await atomicJson(join(dir, 'model-budget.json'), value);
     } else {
+      if (call?.role === 'define') throw new Error(`a reservation already exists for ${key}`);
       const saved = JSON.parse((await readBoundedEvidenceFile(join(dir, 'effects', `${key}.json`), 8_000_000).catch(() => { throw new Error(`Unknown outcome for ${key}; reservation remains charged; recover explicitly`); })).toString('utf8'));
       const original = value.reservations[key]!.call;
       const replay = saved.key === key && saved.status === 'completed' && saved.result;
@@ -68,7 +72,8 @@ async function budgetedEffect(dir: string, key: string, timeoutMs: number, maxCa
       catch { throw new Error(`Unknown outcome for ${key}; reservation remains charged; recover explicitly`); }
     }
   } finally { await release(); }
-  const result = await roleResult(dir, key, timeoutMs, async () => { if (call) await call.assertOwned(); return invoke(); });
+  const launch = async () => { if (call) await call.assertOwned(); return invoke(); };
+  const result = freshEffect ? await completeRoleEffect(dir, freshEffect, launch, true) : await roleResult(dir, key, timeoutMs, launch);
   if (call) await call.assertOwned();
   const finish = await executionLock(dir, 'budget-lock');
   try {

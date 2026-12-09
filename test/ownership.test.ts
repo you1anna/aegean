@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { GitLedger, emptyLedger } from '../src/adapters/ledger.js';
 import { checked, command } from '../src/adapters/process.js';
 import { acquireRunPermit, quiescentResources, reconcilePermitIntent, releaseQuiescentPermits } from '../src/application/ownership.js';
-import { syntheticRun } from './helpers/runs.js';
+import { startTestRun, syntheticRun } from './helpers/runs.js';
 
 const makeRun = (id = 'run-a', repository = 'owner/a', host = 'air') => syntheticRun({ id, repository, host, now: 1 });
 async function fixture(body: (f: { root: string; dir: string; remote: string; ledger: GitLedger; local: { id: string; generation: number; note: string } }) => Promise<void>): Promise<void> {
@@ -15,7 +15,7 @@ async function fixture(body: (f: { root: string; dir: string; remote: string; le
     await mkdir(dir); await mkdir(seed); await checked('git', ['init', '--bare', remote]); await checked('git', ['init', '-b', 'control'], { cwd: seed });
     await writeFile(join(seed, 'control.json'), JSON.stringify(emptyLedger())); await checked('git', ['add', 'control.json'], { cwd: seed });
     await checked('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-m', 'seed'], { cwd: seed }); await checked('git', ['push', remote, 'control'], { cwd: seed });
-    const ledger = new GitLedger(remote); const initial = await ledger.acquire(makeRun());
+    const ledger = new GitLedger(remote); const initial = await startTestRun(ledger, makeRun());
     const local = { id: 'run-a', generation: initial.owners['run-a']!.generation, note: 'preserved local metadata' };
     await writeFile(join(dir, 'run.json'), JSON.stringify(local)); await body({ root, dir, remote, ledger, local });
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -23,27 +23,29 @@ async function fixture(body: (f: { root: string; dir: string; remote: string; le
 const read = async (path: string) => JSON.parse(await readFile(path, 'utf8'));
 
 test('permit acquisition is idempotent and a held permit does not rewrite the local checkpoint', async () => fixture(async f => {
+  const previous = f.local.generation;
   const before = await readFile(join(f.dir, 'run.json'), 'utf8'); const revision = (await f.ledger.read()).revision;
   await acquireRunPermit(f.ledger, f.dir, f.local, 'air');
   assert.equal((await f.ledger.read()).revision, revision); assert.equal(await readFile(join(f.dir, 'run.json'), 'utf8'), before);
   await releaseQuiescentPermits(f.ledger, f.dir, f.local, 'air'); await acquireRunPermit(f.ledger, f.dir, f.local, 'air');
-  assert.ok(f.local.generation > 1); assert.deepEqual(await read(join(f.dir, 'run.json')), f.local); assert.equal(await read(join(f.dir, 'permit-intent.json')), null);
+  assert.ok(f.local.generation > previous); assert.deepEqual(await read(join(f.dir, 'run.json')), f.local); assert.equal(await read(join(f.dir, 'permit-intent.json')), null);
 }));
 
 test('lost grant response reconciles the exact remote generation and preserves unrelated capacity', async () => fixture(async f => {
+  const previous = f.local.generation;
   await f.ledger.releasePermits(f.local.id, 'air', f.local.generation); let uncertain = false;
   const lossy = new GitLedger(f.remote, async (file, args, options) => {
     if (uncertain && args.includes('fetch')) return { code: 1, stdout: '', stderr: 'synthetic fetch unavailable', durationMs: 0, interrupted: false };
     const result = await command(file, args, options);
     if (args.includes('push') && result.code === 0) {
-      uncertain = true; await f.ledger.acquire(makeRun('run-b', 'owner/b', 'mini'));
+      uncertain = true; await startTestRun(f.ledger, makeRun('run-b', 'owner/b', 'mini'));
       return { ...result, code: 1, stderr: 'synthetic response lost' };
     }
     return result;
   });
   await assert.rejects(acquireRunPermit(lossy, f.dir, f.local, 'air'), /not confirmed/);
   const remote = await f.ledger.read(); const grant = remote.owners[f.local.id]!.generation;
-  assert.equal(f.local.generation, 1); assert.equal((await read(join(f.dir, 'run.json'))).generation, 1);
+  assert.equal(f.local.generation, previous); assert.equal((await read(join(f.dir, 'run.json'))).generation, previous);
   assert.ok(await read(join(f.dir, 'permit-intent.json')));
   await reconcilePermitIntent(f.ledger, f.dir, f.local, 'air');
   assert.equal(f.local.generation, grant); assert.deepEqual(await read(join(f.dir, 'run.json')), f.local); assert.equal(await read(join(f.dir, 'permit-intent.json')), null);
@@ -64,6 +66,7 @@ test('failed run.json checkpoint retains intent and recovery records the confirm
 }));
 
 test('an old recovery intent cannot adopt a later same-host permit generation', async () => fixture(async f => {
+  const previous = f.local.generation;
   await f.ledger.releasePermits(f.local.id, 'air', f.local.generation);
   const lossy = new GitLedger(f.remote, async (file, args, options) => {
     const result = await command(file, args, options); if (args.includes('push') && result.code === 0) throw new Error('synthetic lost response'); return result;
@@ -72,7 +75,7 @@ test('an old recovery intent cannot adopt a later same-host permit generation', 
   const saved = await readFile(join(f.dir, 'permit-intent.json'), 'utf8'); const grant = (await f.ledger.read()).owners[f.local.id]!.generation;
   await f.ledger.releasePermits(f.local.id, 'air', grant); const newer = await f.ledger.resumeOwned(f.local.id, 'air', grant);
   await assert.rejects(reconcilePermitIntent(f.ledger, f.dir, f.local, 'air'), /specific|exact|stale|recorded/);
-  assert.equal(f.local.generation, 1); assert.equal(await readFile(join(f.dir, 'permit-intent.json'), 'utf8'), saved);
+  assert.equal(f.local.generation, previous); assert.equal(await readFile(join(f.dir, 'permit-intent.json'), 'utf8'), saved);
   assert.equal((await f.ledger.read()).owners[f.local.id]!.generation, newer.owners[f.local.id]!.generation);
 }));
 

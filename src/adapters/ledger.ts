@@ -145,12 +145,13 @@ export class GitLedger {
       return await fn(dir, value);
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
-  private async save(dir: string, next: Ledger): Promise<Ledger> {
+  private async save(dir: string, next: Ledger, beforePush?: (revision: number) => Promise<void>): Promise<Ledger> {
     const validated = parseLedger(next);
     const blob = await this.git(['hash-object', '-w', '--stdin'], { cwd: dir, input: JSON.stringify(validated) + '\n' });
     const tree = await this.git(['mktree'], { cwd: dir, input: `100644 blob ${blob}\tcontrol.json\n` });
     const parent = await this.git(['rev-parse', 'HEAD'], { cwd: dir });
     const sha = await this.git(['-c', 'user.name=Aegean', '-c', 'user.email=aegean@localhost', 'commit-tree', tree, '-p', parent], { cwd: dir, input: `control revision ${validated.revision} schema ${validated.schemaVersion}\n` });
+    await beforePush?.(validated.revision);
     const pushed = await this.execute('git', ['-c', 'core.hooksPath=/dev/null', 'push', '--quiet', 'origin', `${sha}:refs/heads/control`], { cwd: dir });
     if (pushed.code !== 0 || pushed.interrupted) {
       // Reconcile this exact commit, including a later legitimate descendant.
@@ -162,7 +163,7 @@ export class GitLedger {
     return validated;
   }
   async read(): Promise<Ledger> { return this.checkout(async (_dir, value) => parseLedger(value)); }
-  async update(change: (state: Ledger) => Ledger): Promise<Ledger> {
+  async update(change: (state: Ledger) => Ledger, beforePush?: (revision: number) => Promise<void>): Promise<Ledger> {
     return this.checkout(async (dir, value) => {
       const current = parseLedger(value);
       const next = change(structuredClone(current));
@@ -170,21 +171,23 @@ export class GitLedger {
       if (JSON.stringify(next) === JSON.stringify(current)) return current;
       if (current.revision === Number.MAX_SAFE_INTEGER) throw new Error('control ledger revision exhausted; explicit maintenance required');
       next.revision = current.revision + 1;
-      return this.save(dir, next);
+      return this.save(dir, next, beforePush);
     });
   }
-  async acquire(run: Run): Promise<Ledger> {
+  /** A prepared run has a durable owner. Its next execution acquires the repository permit. */
+  async registerPrepared(run: Run, saveGeneration: (generation: number) => Promise<void>): Promise<Ledger> {
     const parsed = RunSchema.safeParse(run); if (!parsed.success) return invalid();
     const requested = parsed.data as Run;
+    if (requested.state !== 'requested') throw new Error('preparation requires a requested run');
     assertRunPolicy(requested);
     return this.update(state => {
       if (Object.hasOwn(state.runs, requested.id)) throw new Conflict('run already exists');
       const key = repositoryKey(requested.repository); const occupied = state.repositories[key];
       if (occupied) throw new Conflict(`repository permit active for run ${occupied.run} on ${occupied.host}; no automatic takeover`);
-      if (isTerminal(requested.state)) throw new Error('cannot acquire a terminal run');
-      const permit = { run: requested.id, host: requested.host, generation: state.revision + 1 };
-      state.owners[requested.id] = permit; state.repositories[key] = permit; state.runs[requested.id] = requested; return state;
-    });
+      state.owners[requested.id] = { run: requested.id, host: requested.host, generation: state.revision + 1 };
+      state.runs[requested.id] = requested;
+      return state;
+    }, saveGeneration);
   }
   async owned(runId: string, ownerHost: string, generation: number, change: (run: Run) => Run): Promise<Ledger> {
     return this.update(state => applyOwnedChange(state, assertOwned(state, runId, ownerHost, generation), change));

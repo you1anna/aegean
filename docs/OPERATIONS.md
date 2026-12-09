@@ -12,7 +12,8 @@ See [source and installed versions](ENGINEERING.md#source-and-installed-versions
 | --- | --- |
 | Install and check a release | [Installation](#install-on-either-mac) · [Host commands](#host-commands) |
 | Configure a host or project | [Configuration files](#configuration-files) · [Configuration procedure](#configure-and-approve-billing-policy) |
-| Prepare a request and review its specification | [Interactive guide](#use-the-interactive-guide) · [Project and request](#prepare-the-project-and-the-request) |
+| Start with an idea or a saved request | [Describe an idea](#describe-an-idea) · [Review a saved request](#review-a-saved-request) |
+| Prepare a run and review its specification | [Interactive guide](#use-the-interactive-guide) · [Specification and approval](#specification-and-approval) |
 | Verify and publish | [Verification and publication](#verification-and-publication) |
 | Inspect or recover a run | [Run records](#run-records-and-debugging) · [Recovery](#recovery) |
 | Migrate or remove an installation | [Control migration](#control-migration) · [Uninstall and reinstall](#uninstall-and-reinstall) |
@@ -308,28 +309,38 @@ they do not grant permission for a trial or bypass readiness checks.
 
 ### Use the interactive guide
 
-At a terminal, start the guide in the root folder of the enrolled project:
+At a terminal, start the guide in the root folder of the enrolled project.
 
 ```sh
 aegean guide
 ```
 
+<details>
+<summary>View the guide's host check</summary>
+
+![The guide shows passing prerequisite checks and reports that this release still needs acceptance.](images/aegean-guide.png)
+
+</details>
+
 `aegean` without arguments at a terminal also starts the guide. The guide asks a question for each step.
 Select an answer with the arrow keys or a number, then press Enter. You do not copy a command or a run ID.
+If the guide cannot determine that the menu fits, it prints a numbered list. The last number below the list shows the current choice, including after a resize.
 The guide uses colour if the terminal supports it. To show plain text, set `NO_COLOR=1`.
 
-The guide does these steps in sequence:
+For a new request, the guide takes you through these steps.
 
 1. It checks the host with `doctor`. For a failed login, a stopped verifier or missing qualification evidence, it offers the command that corrects the check.
    For qualification, that command is `aegean qualify`. The guide then checks the host again.
-2. It reads the runs. If this host has an unfinished run, you can continue that run.
+2. It lists unfinished runs. To return to a run, select **Continue** beside its ID.
+   To reach the request menu, select **Start a new request** if the guide offers that choice.
 3. It checks the project and lists the committed files that the Scout reads.
-4. It takes the request from a file, or it opens your editor (`VISUAL` or `EDITOR`) on a new private request file.
-   It lists the five newest requests in its `requests/` folder, by their first heading. To use another file, give its path.
-5. It prepares the run. If the release has no full acceptance, it asks for the pilot limits and starts the authorisation.
-   It refuses limits that cannot finish a run, as [configuration files](#configuration-files) describes. It does not offer saved limits of that kind.
-6. It starts the Scout draft. Then it shows the review summary and the specification folder.
-7. At the specification review, you can read each file, show the file paths for your editor, open the folder in your editor, record your edits, approve or cancel.
+4. Choose how to supply the request. You can [describe an idea](#describe-an-idea) or [review a saved request](#review-a-saved-request).
+   You can also supply a file by path or write a new private request in your editor (`VISUAL` or `EDITOR`).
+5. After brief approval or saved request review, choose whether to prepare a run. Preparation creates or reuses a run without a model call.
+6. For a new run on a release that still needs acceptance, choose **Authorise a pilot for this run**.
+   Review the [pilot limits](#configuration-files) before you confirm.
+7. Choose **Draft the specification**. When the Scout finishes, the guide shows the review summary and the specification folder.
+   Read the files. You can record edits, approve the specification or cancel the run.
 
 For each run, the guide shows the minutes that remain in the pilot authorisation. Below 15 minutes, this line is a warning.
 
@@ -350,13 +361,93 @@ The guide runs the same commands as the sections below, and it prints each comma
 It adds no permission and replaces no check. You type each authorisation and approval confirmation yourself.
 After the specification approval, the first choice stops the guide. The later stages use the commands in this document.
 
-The guide keeps two private files under `~/.local/state/aegean/`: the requests that you write in `requests/`, and the last limits that you entered in `pilot-limits.json`.
-Press Ctrl-C to stop the guide. The run keeps its state, and `aegean guide` continues it.
+The guide keeps private requests in `~/.local/state/aegean/requests/` and your last pilot limits in `~/.local/state/aegean/pilot-limits.json`.
+Press Ctrl-C to stop the guide. If you already prepared a run, open the guide again to continue it.
 The guide needs an interactive terminal. An agent must not operate it; a pipe or a script gets a failure and no effect.
 
-Tested: the synthetic suite and pseudo-terminal sessions with synthetic text. One real pilot project run used the earlier guide, to the specification review.
+Synthetic checks cover menu navigation. The earlier guide reached specification review in a pilot. The [pilot notes](PILOT-NOTES.md) record subsequent trials.
 No real run used the pager, the file paths, the remaining-time line or the warning for a draft that is not complete.
 No path link was opened in a real terminal.
+
+### Review a saved request
+
+1. If the guide lists an unfinished run, select **Start a new request**. This opens the project check.
+2. Confirm the project and file list.
+3. At the request step, select **Review** beside the request title. The list shows up to five recent requests, newest first.
+4. Read the complete current file. It includes any edits since you saved it.
+5. Close the pager to see the choices. If the pager cannot open, read the text in the terminal.
+
+| Choice | Result |
+| --- | --- |
+| **Stop here** (default) | The guide stops. The file stays saved. |
+| **Prepare the run** | Aegean creates a run record with a private copy of the request, or returns the matching run. The guide shows the run state and available actions. |
+| **Choose another request** | The guide returns to the request list. |
+
+Preparation makes no model call. Pilot authorisation, if required, and the specification draft are separate steps.
+
+Preparation checks the exact file bytes from this review and the base commit from the project check.
+If preparation fails after brief approval or after a later saved-request review, the guide repeats the project check.
+Confirm the project. Select the saved request to review its current text before another attempt.
+If the stored run has different request bytes, inspect that run. If its state prevents reuse, revise the request or choose another one.
+
+### Describe an idea
+
+Use this route to turn an idea into a private Markdown request. The brief records the goal, limits, tests of success and your decisions.
+Your approval saves the brief. You choose separately whether to prepare a run from it.
+The route needs passing prerequisite evidence for this host and release, as a pilot run does. If `doctor` shows a failed `pilot-prerequisites` check, run `aegean qualify` first.
+
+1. In the request step of the guide, select "Describe your idea".
+2. Type the idea in one line of 1 to 1000 characters.
+3. Read the authorisation. Then type the confirmation yourself.
+   It allows up to 3 Claude calls for this idea, for 4 hours. It records the host, repository, base commit, project policy, idea and release.
+   It also records the list of committed files that the calls can read. If the preview changes, review the project again.
+4. Answer each question. The guide shows a recommended answer and the reason for each question.
+   Select "Accept the recommendation", or select "Give my own answer" and type one line.
+5. Read the brief. The guide shows the exact text that becomes the request.
+6. Select "Approve this brief", "Correct the brief" or "Stop here". You can correct the brief one time. A correction uses the third call.
+7. After the approval, select "Prepare the run" or "Stop here; the request is saved".
+
+If Claude has no questions, the guide goes directly to the brief.
+The calls use the model profile of the Scout. They read the idea, your answers and the committed files that the Scout reads, at the confirmed base commit.
+The calls make no change to the project. Claude writes only the text of the brief fields.
+Aegean writes the headings and the Decisions section, which lists each question with its answer and the correction.
+
+Aegean saves the approved brief as `requests/idea-<ID>-r<N>.md`, with mode 0600. The guide then lists it with the saved requests.
+If you prepare the run immediately, the guide gives `prepare` the digest of the approved brief and its base commit.
+`prepare` refuses a request file with other bytes, or a project base that changed after the approval.
+
+If a call fails, stops or returns an answer that is not usable, the idea ends. The idea also ends if the brief does not fit the Scout context.
+An ended idea allows no further call, and its usage stays recorded. To start again, describe the idea again. This needs a new confirmation.
+If a `define` command fails, read the error to see whether the idea ended. The guide returns to the request step unless the project preview changed.
+A changed preview or a failed `prepare` after brief approval returns you to the project check.
+After a failed `prepare`, confirm the project and [review the saved request](#review-a-saved-request). Ctrl-C stops the guide.
+If the project policy, the base commit or the installed release changes, the next call is refused. The next call is also refused after the authorisation expires.
+
+You can also do the steps without the guide:
+
+```sh
+aegean define start --idea FILE
+aegean define questions --definition ID
+aegean define brief --definition ID --answers FILE
+aegean define revise --definition ID --correction FILE
+aegean define accept --definition ID --revision N --digest HEX
+aegean prepare --request FILE --expect-digest HEX --expect-base SHA
+```
+
+Give each input as a private file (mode 0600). Aegean refuses a file that other users can read. The idea and the correction are one line of text.
+The answers file is JSON, with one answer for each saved question, in sequence: `{"schemaVersion":1,"answers":[{"answer":"ok","recommended":true}]}`.
+`define start` needs an interactive terminal. Each start needs a new confirmation.
+Before acceptance, you can repeat a successful question, brief or revision step with the same input to read its saved result.
+After acceptance, you can repeat `define accept` with the same revision and digest to check the saved request.
+Run each command in the project folder of the idea. If an earlier confirmation lacks the file list, start a new idea for further calls.
+
+Aegean keeps each idea in `~/.local/state/aegean/definitions/def-<ID>/`.
+The folder holds the idea, the confirmation, the questions, the answers, the correction, each brief and the usage records.
+For each call, `contexts/` records the project files that the call read and the files that it left out, without the prompt text.
+The guide writes its input files in `~/.local/state/aegean/ideas/` and deletes each file after the command.
+
+One live trial reached brief approval. The synthetic suite also covers corrections, failed calls and preparation from an approved brief.
+The [pilot note](PILOT-NOTES.md#idea-pass-01--pilot-project--8-december-2026) records the final menu observed in that trial.
 
 ### Prepare the project and the request
 
@@ -403,7 +494,10 @@ Prepare the request without a model call:
 aegean prepare --request /absolute/path/to/request.md
 ```
 
-The result contains the run ID. Repeated preparation returns the existing unfinished run or a specific recovery conflict.
+The result contains the run ID. Repeated preparation can return the matching run, including one in `human-merge-review` or `merged`.
+The `archived`, `cancelled` and `escalated` states prevent reuse. An ownership or integrity conflict also stops preparation.
+An older preparation can still hold a repository permit. If Aegean reports this conflict, inspect the run and its processes.
+After the owner stops, follow the [recovery procedure](#recovery).
 Use that ID and your reviewed limits file:
 
 ```sh
@@ -604,6 +698,13 @@ Recovery rejects a live coordinator. It also rejects a lock with no owner record
 which can mean that a process has just started. An absent owner record needs a
 separate process audit. Never race a new process by deleting its marker.
 Read status before an explicit resume.
+
+### Stopped idea
+
+If a process stops during a `define` call, the idea keeps its lock. The next command for that idea is refused.
+Start a new idea. The stopped idea stays charged for its call.
+A provider process can continue after Aegean stops. Before host recovery, make sure that the stopped command has no `claude` process that is still active.
+The stopped command can also keep a host activity record, which blocks an upgrade. To remove the record, run `aegean verifier recover --confirm-stopped`.
 
 ### Verifier cleanup
 

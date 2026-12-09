@@ -1,64 +1,83 @@
 # Aegean
 
-Aegean coordinates Claude Code and Codex to turn an approved specification into a verified software change.
+Aegean coordinates Claude Code and Codex for command-line projects. Claude Code helps you turn an idea into a testable request.
+You approve the specification before Codex writes code. A separate verifier checks the result against tests that Codex cannot read.
 
-The Builder cannot read the protected acceptance tests. A separate verifier checks the candidate against them.
-You approve the scope, approve publication and decide whether to merge.
+[Start here](#start-here) · [Run the tests](#run-the-workflow-tests) · [Workflow](docs/WORKFLOW.md) · [Architecture](docs/ARCHITECTURE.md)
 
-[Workflow](docs/WORKFLOW.md) · [Architecture](docs/ARCHITECTURE.md) · [Guides](docs/README.md) · [Contribute](CONTRIBUTING.md)
+<p align="center">
+  <img src="docs/images/aegean.png" width="480" alt="The Aegean wordmark above the sea at dusk.">
+</p>
 
-![A translucent ribbon forms an A above a calm Aegean sea at dusk.](docs/images/aegean.png)
-
-> **Experimental.** Specification drafts have reached human review in controlled trials.
-> Full delivery still requires release acceptance or an authorised pilot. See [status and evidence](docs/STATUS.md).
-
-## How it works
-
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontFamily": "-apple-system, Segoe UI, Helvetica, Arial, sans-serif", "fontSize": "15px", "lineColor": "#56749a"}, "flowchart": {"curve": "basis", "nodeSpacing": 40, "rankSpacing": 48, "padding": 18}}}%%
-flowchart LR
-    accTitle: Aegean delivery workflow
-    accDescr: The Scout in Claude Code drafts an OpenSpec contract. A human approves it. The Codex Builder implements it in a Git worktree on a dedicated VM. The verifier runs the protected suite in a Docker container with no network, and a fresh review checks the diff. A human then approves publication of a GitHub pull request and decides on merge.
-    S("<b>Specify</b><br/>Scout +<br/>human approval<br/><br/>Claude Code<br/>OpenSpec contract")
-    B("<b>Build</b><br/>Codex<br/>Builder<br/><br/>Git worktree<br/>dedicated VM")
-    V("<b>Check</b><br/>Verifier +<br/>fresh review<br/><br/>Docker, no network<br/>protected suite")
-    H("<b>Review</b><br/>Human publication<br/>+ merge<br/><br/>GitHub<br/>pull request")
-    S --> B --> V --> H
-    classDef agent fill:#e8eff8,stroke:#56749a,color:#182d49,stroke-width:1.5px
-    classDef gate fill:#fce8d8,stroke:#ae7044,color:#442b1b,stroke-width:2.5px
-    class S,B,V agent
-    class H gate
-    linkStyle 0,1,2 stroke:#56749a,stroke-width:2px
-```
-
-- **Approve one contract.** OpenSpec records the requirements, allowed paths and implementation plan.
-- **Check independently.** The test author receives the contract without the implementation. The verifier checks the base commit before the candidate.
-- **Keep evidence current.** A changed contract or candidate invalidates its earlier approval or verification.
-
-The [architecture](docs/ARCHITECTURE.md) explains the components, isolation and design trade-offs.
+> **Experimental.** Separate live trials reached brief approval and specification review.
+> The full workflow still needs release acceptance. [Status and evidence](docs/STATUS.md)
 
 ## Start here
 
-For an approved installation, follow the [installation guide](docs/OPERATIONS.md#install-on-either-mac).
-Then [prepare the project and request](docs/OPERATIONS.md#prepare-the-project-and-the-request).
+An authorised pilot needs a reviewed release on macOS, an enrolled GitHub project and subscription accounts for Claude Code and Codex.
+[Installation](docs/OPERATIONS.md#install-on-either-mac) · [Project eligibility](docs/OPERATIONS.md#project-eligibility)
 
-In the enrolled project, start the interactive guide:
+Open the interactive guide from the project root.
 
 ```sh
 aegean guide
 ```
 
-![The aegean guide start screen. It shows the Aegean logo, the guide introduction and the aegean doctor host check. All host checks pass, and the last line states that this release is not accepted.](docs/images/aegean-guide.png)
+The guide shows which project files Claude can read. Choose **Describe your idea** or supply a written request.
+For an idea, you authorise up to three Claude calls. Claude asks up to five questions and drafts a brief from your answers.
 
-The guide covers the host check, the project check, the request, the pilot authorisation and the specification review.
-It shows each command before it runs it. See the [workflow](docs/WORKFLOW.md) for later stages.
+Approve the brief to save a private Markdown request. You can stop there and read it again later.
+**Prepare the run** creates or reuses a run for that request and project revision without a model call. [Request options](docs/OPERATIONS.md#use-the-interactive-guide)
 
-| Read next | Purpose |
-| --- | --- |
-| [Architecture](docs/ARCHITECTURE.md) | Understand the design and its limits. |
-| [Operations](docs/OPERATIONS.md) | Install, run, inspect and recover. |
-| [Testing](docs/TESTING.md) | Run source checks and find the evidence for each control. |
-| [Engineering reference](docs/ENGINEERING.md) | Find decisions, release gates and trial records. |
+## An example request
 
-The first adapter supports command-line changes on macOS with subscription CLI accounts.
-Aegean is available under the [MIT licence](LICENSE). To report a security problem, read the [security policy](SECURITY.md).
+> Let a shell script check whether its input is valid JSON.
+
+Should the caller read a message or check an exit code? Here the caller needs only the exit code. [Example requirement](qualification/builder-v1/invalid-json/requirements.md)
+
+| Input | Standard output | Exit code |
+| --- | --- | --- |
+| `null` | Empty | `0` |
+| `{"id":}` | Empty | `2` |
+
+The brief records this decision alongside the goal, limits and tests of success.
+
+## How it works
+
+The Scout uses Claude Code to draft an OpenSpec contract from your request. You approve its requirements and the files the Builder may change.
+The test Auditor writes protected cases from the contract before the build.
+
+```mermaid
+flowchart TB
+    accTitle: Who receives the contract and the protected tests
+    accDescr: The test Auditor and the Codex Builder each receive the approved contract. The verifier receives protected cases from the test Auditor and a candidate commit from the Builder.
+    Contract["Approved<br/>contract"]
+    Author["Test Auditor"]
+    Builder["Codex Builder"]
+    Verify["Verifier"]
+    Contract -->|requirements| Author
+    Contract -->|approved scope| Builder
+    Author -->|protected cases| Verify
+    Builder -->|candidate commit| Verify
+    classDef decision fill:#fce8d8,stroke:#ae7044,color:#442b1b,stroke-width:2px
+    classDef role fill:#e8eff8,stroke:#56749a,color:#182d49,stroke-width:1.5px
+    class Contract decision
+    class Author,Builder,Verify role
+    linkStyle default stroke:#56749a,stroke-width:2px
+```
+
+The verifier runs the protected cases on the base commit first. If every case already passes, Aegean stops before the build.
+To check a candidate, the verifier runs its code in a container without network access and compares the results on the host.
+
+A fresh Auditor reviews the diff. You approve the exact commit for publication. Once the pull request is open, you decide whether to merge it.
+
+## Run the workflow tests
+
+With `mise` installed, run the workflow tests from a source checkout. They exercise approvals, stale test results and repair limits without model accounts or a VM.
+
+```sh
+./scripts/dev setup
+mise exec -- npm run test:quick
+```
+
+[Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md) · [Test coverage](docs/TESTING.md#what-the-tests-cover) · [Security policy](SECURITY.md) · [MIT licence](LICENSE)

@@ -2,14 +2,7 @@
 
 [Overview](../README.md) · [Workflow](WORKFLOW.md) · [Architecture](ARCHITECTURE.md) · [Contribute](../CONTRIBUTING.md)
 
-## Understand Aegean
-
-| Guide | What it explains |
-| --- | --- |
-| [Workflow](WORKFLOW.md) | The stages, artifacts and human decisions. |
-| [Architecture](ARCHITECTURE.md) | Components, agent context, test isolation and design trade-offs. |
-| [Testing](TESTING.md) | Source checks and the evidence behind the controls. |
-| [Status](STATUS.md) | Recorded results and open release gates. |
+Aegean accepts an idea, a saved request or a request file. The [workflow](WORKFLOW.md) follows one request from its definition to a merge decision.
 
 ## Use Aegean
 
@@ -17,29 +10,37 @@
 | --- | --- |
 | Install a reviewed release | [Installation](OPERATIONS.md#install-on-either-mac) |
 | Inspect login and verifier readiness | [Host commands](OPERATIONS.md#host-commands) |
-| Configure an eligible project | [Configuration files](OPERATIONS.md#configuration-files) |
-| Prepare a request | [Project and request](OPERATIONS.md#prepare-the-project-and-the-request) |
-| Draft and approve a specification | [Interactive guide](OPERATIONS.md#use-the-interactive-guide) |
+| Configure an eligible project | [Project eligibility](OPERATIONS.md#project-eligibility) |
+| Turn an idea into a request | [Describe an idea](OPERATIONS.md#describe-an-idea) |
+| Read a saved request and decide whether to prepare a run | [Review a saved request](OPERATIONS.md#review-a-saved-request) |
+| Supply a written request | [Project and request](OPERATIONS.md#prepare-the-project-and-the-request) |
+| Review and approve the Scout's specification | [Specification and approval](OPERATIONS.md#specification-and-approval) |
 | Verify and publish a candidate | [Verification and publication](OPERATIONS.md#verification-and-publication) |
 | Inspect evidence or recover a run | [Run records](OPERATIONS.md#run-records-and-debugging) · [Recovery](OPERATIONS.md#recovery) |
 
 ## Supported use
 
-- **Observed:** specification drafts reached human review in controlled trials.
-- **Under evaluation:** complete delivery, including a real build, protected verification and publication.
-- **Initial scope:** command-line changes on macOS. Implementation needs release acceptance or an authorised pilot with passing native prerequisites.
+The first verifier supports command-line changes with a fixed command, standard input, standard output and an exit code.
+A live trial reached brief approval. Earlier trials reached specification review.
+The full workflow still needs release acceptance. An authorised pilot requires passing checks on the host. [Status and evidence](STATUS.md)
 
-If Aegean is installed, inspect its release and readiness:
+If Aegean is installed, check the release and host prerequisites.
 
 ```sh
 aegean info --json
 aegean doctor --require prerequisites
 ```
 
-Read `fullWorkflowReady` and each reported check. Use the operations guide reported by that installation.
-A source checkout can describe changes that the installed release does not contain.
+Read `fullWorkflowReady` and each reported check. Use the operations guide for that installed release.
+
+## Understand Aegean
+
+| Task | Reference |
+| --- | --- |
+| Understand which files and test results each role can see | [Architecture](ARCHITECTURE.md) |
+| Find the test for a workflow rule | [Test coverage](TESTING.md#what-the-tests-cover) |
+| Explore proposals for guided specification and an advisory Lead | [Proposals and trial records](ENGINEERING.md#proposals-and-trial-records) |
 
 ## Develop Aegean
 
-Use [Contribute](../CONTRIBUTING.md) for source changes and documentation rules.
-The [engineering reference](ENGINEERING.md) links to model policy, approved decisions and historical records.
+For source checks, change review and documentation standards, read the [contribution guide](../CONTRIBUTING.md).

@@ -38,7 +38,9 @@ These records retain their original dates and approval status. A proposal does n
 | [Bounded CLI progress](BOUNDED-CLI-PROGRESS.md) | Approval record, source evidence and open release gates. |
 | [Model selection and token budgets](../openspec/changes/task-model-selection-and-token-budgets/proposal.md) | Approved scope and implementation plan. |
 | [Local operator commands](../openspec/changes/local-operator-commands/proposal.md) | Approved scope for source, host and pilot commands. |
-| [Guided specification](../openspec/changes/guided-specification/proposal.md) | Proposed scope: a resumable feature definition, a concise brief and an exact handoff to execution. Not approved. |
+| [Idea to approved request](../openspec/changes/guided-specification/slice-1-plan.md) | Approved scope for the guide to ask questions, save a brief and prepare a run from the reviewed request. |
+| [Guided specification](../openspec/changes/guided-specification/proposal.md) | Wider proposal for resumable definition and review of the resulting contract. Work beyond the approved first part remains proposed. |
+| [Advisory Lead trial](../AGENT-TEAM-HANDOFF.md) | Proposed comparison of a broad goal with requests a Lead drafts for separate approval. The trial evaluates whether to add a Lead command. |
 | [Operator command review](OPERATOR-COMMANDS-REVIEW.md) | Findings, fixes and verification limits. |
 | [Model policy review](MODEL-POLICY-REVIEW.md) | Findings, fixes and verification limits. |
 | [Test report](TEST-REPORT-2026-11-13.md) | Recorded local and hosted checks. |

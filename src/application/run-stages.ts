@@ -1,3 +1,4 @@
+import { workingPolicyDigest } from '../adapters/project-policy.js';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { candidateGit, candidateGitChecked, saveCandidate } from '../adapters/candidate-git.js';
@@ -189,7 +190,7 @@ export async function build(session: RunSession): Promise<typeof NEXT | typeof S
   if (await quiescentResources(dir)) await ledger.releaseBuilder(id, host.host, local.generation);
   if (!result) return STOP;
   if (await treeDigest(specDir) !== session.run.spec) throw new Error('Builder changed approved contract');
-  if (await readFile(join(local.worktree, 'aegean.json'), 'utf8') !== session.originalProject) throw new Error('Builder changed project configuration');
+  if (await workingPolicyDigest(local.worktree) !== session.run.projectPolicy) throw new Error('Builder changed project configuration');
   const commit = await saveCandidate(local.worktree, `build: ${id} attempt ${session.run.repairs}`);
   await session.update(nowEvent('candidate', { commit, activeMs: result.durationMs }));
   return NEXT;

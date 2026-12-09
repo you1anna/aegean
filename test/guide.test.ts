@@ -2,15 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { stripVTControlCharacters } from 'node:util';
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile, realpath } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile, realpath, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { guide, type Guide } from '../src/application/guide.js';
+import { renderBrief } from '../src/domain/definition.js';
+import { ProjectPreviewChanged } from '../src/application/definition.js';
 import { GuideStop, runChoices, checkFix, limitFault, LIMIT_FIELDS, REQUEST_TEMPLATE, requestTitle, type Choice, type GuideUi } from '../src/domain/guide.js';
 import { terminalUi, completePath, fileLink, openEditor, openPager, wrap } from '../src/adapters/terminal.js';
 import { brandLines, colourDepth, MARK_WIDTH, WORDMARK } from '../src/adapters/brand.js';
 import { validateArguments } from '../src/application/cli-arguments.js';
 import { PilotLimitsSchema } from '../src/domain/pilot-limits.js';
+import { digest } from '../src/domain/digest.js';
+import { readFileSync, statSync } from 'node:fs';
 import type { State } from '../src/domain/run.js';
 import { fixture } from './helpers/coordinator.js';
 
@@ -20,14 +24,14 @@ const facts = { pilot: false, pilotExpired: false, acceptedRelease: false, speci
 const values = (choices: Choice<string>[]) => choices.map(choice => choice.value);
 
 /** Answers each question in order. A selection that the guide does not offer fails the test. */
-function scripted(answers: (string | ((choices: Choice<string>[]) => string))[]) {
+function scripted(answers: (string | ((choices: Choice<string>[], lines: string[], initial: string) => string | Promise<string>))[]) {
   const lines: string[] = [], questions: string[] = [];
   const next = (question: string) => { questions.push(question); if (!answers.length) throw new Error(`no scripted answer for: ${question}`); return answers.shift()!; };
   const ui: GuideUi = {
     banner: (title, body) => { lines.push(title, ...body); }, step: text => { lines.push(text); }, say: text => { lines.push(text); }, note: text => { lines.push(text); },
     good: text => { lines.push(text); }, warn: text => { lines.push(text); }, bad: text => { lines.push(`FAILED ${text}`); },
-    async select(question, choices) {
-      const answer = next(question); const value = typeof answer === 'function' ? answer(choices) : answer;
+    async select(question, choices, initial) {
+      const answer = next(question); const value = typeof answer === 'function' ? await answer(choices, lines, initial ?? choices[0]!.value) : answer;
       assert.ok(values(choices).includes(value), `"${value}" is not offered for "${question}": ${values(choices).join(', ')}`);
       return value as never;
     },
@@ -35,12 +39,13 @@ function scripted(answers: (string | ((choices: Choice<string>[]) => string))[])
     task: (_label, work) => work(),
     async page(title, text) { lines.push(`PAGE ${title}`, text); },
     paths: list => { lines.push(...list.map(path => `PATH ${path}`)); },
+    verbatim: text => { lines.push(`VERBATIM ${text}`); },
   };
   return { ui, lines, questions, text: () => lines.join('\n'), unused: answers };
 }
 const readiness = (overrides: Record<string, unknown> = {}) => ({ host, prerequisitesReady: true, fullWorkflowReady: false, operations: '/release/docs/OPERATIONS.md',
   checks: [{ name: 'node', ok: true, detail: 'v1' }, { name: 'host-config', ok: true, detail: 'configured' }, { name: 'release-acceptance', ok: false, detail: 'bootstrap' }], ...overrides });
-const projectCheck = { base: 'a'.repeat(40), project: { repository: 'fixture/project' }, agentContext: { files: [{ path: 'README.md', bytes: 10, required: true }], omitted: [], bytes: 10, limitBytes: 100 } };
+const projectCheck = { base: 'a'.repeat(40), project: { repository: 'fixture/project' }, agentContext: { digest: 'b'.repeat(64), files: [{ path: 'README.md', bytes: 10, required: true }], omitted: [], bytes: 10, limitBytes: 100 } };
 
 async function harness(answers: Parameters<typeof scripted>[0], respond: (args: string[], calls: string[][]) => unknown, options: { signal?: AbortSignal; now?: number; edit?: Guide['edit']; setup?: (state: string) => Promise<unknown> } = {}) {
   const state = await realpath(await mkdtemp(join(tmpdir(), 'aegean-guide-')));
@@ -234,25 +239,344 @@ test('a written request stays private; an unchanged template prepares nothing', 
   } finally { await written.cleanup(); }
 });
 
+test('an editor that saves the unchanged request template with CRLF prepares nothing', async () => {
+  let saved = '';
+  const crlf = REQUEST_TEMPLATE.replaceAll('\n', '\r\n');
+  const h = await harness(['yes', 'write', 'stop'], savedResponse, { edit: async path => {
+    saved = path;
+    assert.equal(await readFile(path, 'utf8'), REQUEST_TEMPLATE);
+    await writeFile(path, crlf);
+    return true;
+  } });
+  try {
+    assert.deepEqual(h.calls, [['doctor'], ['status'], ['project', 'check']]);
+    assert.match(h.text(), /The request has no text/);
+    assert.equal(await readFile(saved, 'utf8'), crlf);
+    assert.equal(h.questions.filter(q => q === 'Where is the request?').length, 2);
+    assert.deepEqual(h.outcome, { interrupted: false });
+  } finally { await h.cleanup(); }
+});
+
+const definition = 'def-00000000-0000-4000-8000-000000000000';
+const briefs = ['# Print ok\n\n## Goal\n\nPrint ok.\n', '# Print ok, corrected\n\n## Goal\n\nPrint ok on stdout.\n'];
+/** A synthetic `define` command set. It checks that operator text arrives as a private file, never as an argument. */
+function defineRespond(options: { questionsFail?: boolean } = {}) {
+  const inputs: { name: string; text: string }[] = [];
+  const file = (args: string[], flag: string) => {
+    const path = args[args.indexOf(flag) + 1]!;
+    assert.equal(statSync(path).mode & 0o777, 0o600); inputs.push({ name: flag, text: readFileSync(path, 'utf8') });
+    return path;
+  };
+  const respond = (args: string[]) => {
+    if (args[0] === 'doctor') return readiness();
+    if (args[0] === 'status') return args.length > 1 ? { id, state: 'requested', next: [] } : { runs: [] };
+    if (args[0] === 'project') return projectCheck;
+    if (args[0] === 'prepare') {
+      assert.deepEqual(args.slice(3), ['--expect-digest', digest(briefs[1]!), '--expect-base', projectCheck.base]);
+      return { id, reused: false };
+    }
+    if (args[0] !== 'define') return new Error('unexpected');
+    switch (args[1]) {
+      case 'start': file(args, '--idea'); return { id: definition, base: projectCheck.base, expiresAt: '2026-12-08T20:00:00.000Z', maxModelCalls: 3 };
+      case 'questions': return options.questionsFail ? new Error('the questions call did not finish (failed), so this idea has ended. Start a new idea')
+        : { id: definition, questions: [{ question: 'Which output?', recommendation: 'ok', reason: 'The verifier compares stdout.' }] };
+      case 'brief': file(args, '--answers'); return { id: definition, revision: 1, brief: briefs[0], digest: digest(briefs[0]!), base: projectCheck.base };
+      case 'revise': file(args, '--correction'); return { id: definition, revision: 2, brief: briefs[1], digest: digest(briefs[1]!), base: projectCheck.base };
+      case 'accept':
+        assert.deepEqual(args.slice(2), ['--definition', definition, '--revision', '2', '--digest', digest(briefs[1]!)]);
+        return { id: definition, revision: 2, request: `/state/requests/idea-${definition}-r2.md`, digest: digest(briefs[1]!), base: projectCheck.base };
+      default: return new Error('unexpected');
+    }
+  };
+  return { respond, inputs };
+}
+
+test('a changed preview returns to project review before another definition can start', async () => {
+  for (const continueIdea of [false, true]) {
+    const fresh = { ...projectCheck, base: 'c'.repeat(40), agentContext: { ...projectCheck.agentContext, digest: 'd'.repeat(64),
+      files: [{ path: 'guide.ts', bytes: 20, required: true }] } };
+    let checks = 0, confirmed = false;
+    const choices: Parameters<typeof scripted>[0] = ['yes', 'idea', 'Print ok.', () => {
+      assert.equal(checks, 2); confirmed = continueIdea; return continueIdea ? 'yes' : 'stop';
+    }];
+    if (continueIdea) choices.push('idea', 'Print ok.', 'stop');
+    const h = await harness(choices, args => {
+      if (args[0] === 'doctor') return readiness();
+      if (args[0] === 'status') return { runs: [] };
+      if (args[0] === 'project') return ++checks === 1 ? projectCheck : fresh;
+      if (args[1] === 'start') {
+        if (args.at(-1) === projectCheck.agentContext.digest) return new ProjectPreviewChanged();
+        assert.equal(confirmed, true); assert.equal(args.at(-1), fresh.agentContext.digest);
+        return { id: definition };
+      }
+      assert.equal(confirmed, true); assert.equal(args[1], 'questions');
+      return new Error('synthetic provider unavailable');
+    });
+    try {
+      const expected = ['doctor', 'status', 'project check', 'define start', 'project check'];
+      if (continueIdea) expected.push('define start', 'define questions');
+      assert.deepEqual(h.calls.map(args => args.slice(0, 2).join(' ')), expected);
+      assert.match(h.text(), /guide\.ts  20 bytes/);
+      assert.equal(h.questions.filter(question => question === 'Is this the correct project and file list?').length, 2);
+      assert.deepEqual(await readdir(join(h.state, 'ideas')), []);
+      assert.deepEqual(h.unused, []);
+    } finally { await h.cleanup(); }
+  }
+});
+
+test('"Describe your idea" asks each question, shows the brief exactly and prepares the approved request', async () => {
+  const d = defineRespond();
+  let offered: string[] = [];
+  const h = await harness(['yes', 'idea', 'Make the CLI print ok.', 'accept', 'correct', 'Use stdout only.',
+    choices => { offered = values(choices); return 'approve'; }, 'prepare', 'stop'], d.respond);
+  try {
+    assert.deepEqual(h.commands().filter(line => /^(define|prepare)/.test(line)).map(line => line.replace(/ \/\S+ideas\/\S+/, ' FILE')), [
+      `define start --idea FILE --expect-context ${projectCheck.agentContext.digest}`, `define questions --definition ${definition}`, `define brief --definition ${definition} --answers FILE`,
+      `define revise --definition ${definition} --correction FILE`, `define accept --definition ${definition} --revision 2 --digest ${digest(briefs[1]!)}`,
+      `prepare --request /state/requests/idea-${definition}-r2.md --expect-digest ${digest(briefs[1]!)} --expect-base ${projectCheck.base}`,
+    ]);
+    assert.deepEqual(d.inputs.map(input => input.text), ['Make the CLI print ok.', JSON.stringify({ schemaVersion: 1, answers: [{ answer: 'ok', recommended: true }] }), 'Use stdout only.']);
+    // One correction only: the second brief offers no second redraft.
+    assert.deepEqual(offered, ['approve', 'stop']);
+    assert.ok(h.lines.includes(`VERBATIM ${briefs[0]}`) && h.lines.includes(`VERBATIM ${briefs[1]}`));
+    assert.ok(h.lines.includes('Which output?') && h.lines.includes('Recommended: ok') && h.lines.includes('Why: The verifier compares stdout.'));
+    assert.deepEqual(await readdir(join(h.state, 'ideas')), []);
+    assert.equal((await stat(join(h.state, 'ideas'))).mode & 0o777, 0o700);
+    assert.equal(h.unused.length, 0);
+  } finally { await h.cleanup(); }
+});
+
+test('an interrupted guide stops before it displays a completed brief for approval', async () => {
+  const controller = new AbortController(), d = defineRespond();
+  const h = await harness(['yes', 'idea', 'Print ok.', 'accept'], args => {
+    const result = d.respond(args);
+    if (args[0] === 'define' && args[1] === 'brief') controller.abort();
+    return result;
+  }, { signal: controller.signal });
+  try {
+    assert.deepEqual(h.outcome, { interrupted: true });
+    assert.equal(h.calls.at(-1)?.[1], 'brief');
+    assert.ok(!h.questions.includes('Do you approve this brief?'));
+    assert.ok(!h.text().includes('VERBATIM'));
+  } finally { await h.cleanup(); }
+});
+
+test('an ended idea returns to the request step, and a saved request can wait', async () => {
+  const failed = defineRespond({ questionsFail: true });
+  const h = await harness(['yes', 'idea', 'Print ok.', 'stop'], failed.respond);
+  try {
+    assert.ok(h.text().includes('so this idea has ended') && h.text().includes('The guide does not continue this idea'));
+    assert.deepEqual(h.questions.filter(question => question === 'Where is the request?').length, 2);
+    assert.ok(!h.commands().some(line => line.startsWith('prepare')));
+  } finally { await h.cleanup(); }
+  const saved = defineRespond();
+  const later = await harness(['yes', 'idea', 'Print ok.', 'own', 'Print OK', 'approve', 'stop'], args => {
+    // Without a correction, revision 1 is accepted.
+    if (args[1] === 'accept') return { id: definition, revision: 1, request: `/state/requests/idea-${definition}-r1.md`, digest: digest(briefs[0]!), base: projectCheck.base };
+    return saved.respond(args);
+  });
+  try {
+    assert.ok(later.commands().includes(`define accept --definition ${definition} --revision 1 --digest ${digest(briefs[0]!)}`));
+    assert.equal(saved.inputs[1]!.text, JSON.stringify({ schemaVersion: 1, answers: [{ answer: 'Print OK', recommended: false }] }));
+    assert.ok(!later.commands().some(line => line.startsWith('prepare')));
+    assert.ok(later.text().includes(`The request is saved: /state/requests/idea-${definition}-r1.md`));
+  } finally { await later.cleanup(); }
+});
+
+test('a failed prepare from an approved idea rechecks the project before the saved brief can start a run', async () => {
+  const original = projectCheck.base, changed = 'c'.repeat(40), brief = briefs[0]!;
+  const definitionCommands = defineRespond();
+  let base = original, path = '';
+  const h = await harness([
+    'yes', 'idea', 'Print ok.', 'accept', 'approve',
+    () => { base = changed; return 'prepare'; },
+    (_choices, lines) => { assert.ok(lines.includes(`fixture/project at revision ${changed.slice(0, 12)}`)); return 'yes'; },
+    choices => { assert.ok(choices.some(choice => choice.value === path)); return path; },
+    (_choices, lines) => { const page = lines.indexOf('PAGE Saved request'); assert.notEqual(page, -1); assert.equal(lines[page + 1], brief); return 'prepare'; },
+    'stop',
+  ], args => {
+    if (args[0] === 'project') return { ...projectCheck, base };
+    if (args[0] === 'define' && args[1] === 'accept') {
+      assert.deepEqual(args.slice(2), ['--definition', definition, '--revision', '1', '--digest', digest(brief)]);
+      return writeFile(path, brief).then(() => ({ request: path }));
+    }
+    if (args[0] === 'prepare') return args.at(-1) === base ? { id, reused: false } : new Error('the project base changed after review');
+    return definitionCommands.respond(args);
+  }, { setup: async state => { const folder = join(state, 'requests'); await mkdir(folder, { mode: 0o700 }); path = join(folder, `idea-${definition}-r1.md`); } });
+  try {
+    const guarded = (revision: string) => ['prepare', '--request', path, '--expect-digest', digest(brief), '--expect-base', revision];
+    assert.deepEqual(h.calls.slice(h.calls.findIndex(args => args[0] === 'prepare')), [guarded(original), ['project', 'check'], guarded(changed), ['status', '--run', id]]);
+    assert.equal(h.questions.filter(q => q === 'Is this the correct project and file list?').length, 2);
+    assert.deepEqual(h.outcome, { run: id, interrupted: false });
+  } finally { await h.cleanup(); }
+});
+
 test('the guide offers saved requests, newest first, by their title', async () => {
   const respond = (args: string[]) => args[0] === 'doctor' ? readiness() : args[0] === 'status' ? (args.length > 1 ? { id, state: 'requested', next: [] } : { runs: [] }) : args[0] === 'project' ? projectCheck : args[0] === 'prepare' ? { id, reused: false } : new Error('unexpected');
   const setup = async (state: string) => {
-    const folder = join(state, 'requests'); await mkdir(folder, { recursive: true });
+    const folder = join(state, 'requests'); await mkdir(folder, { mode: 0o700 });
     await writeFile(join(folder, 'old.md'), '# Request: the old slice\n\n# Goal\nOld.\n'); await utimes(join(folder, 'old.md'), 1000, 1000);
     await writeFile(join(folder, 'new.md'), '# Goal\nNew.\n'); await utimes(join(folder, 'new.md'), 2000, 2000);
     await writeFile(join(folder, 'empty.md'), REQUEST_TEMPLATE);
+    await writeFile(join(folder, 'crlf-template.md'), REQUEST_TEMPLATE.replaceAll('\n', '\r\n'));
     await writeFile(join(folder, 'notes.txt'), 'not a request');
     await symlink(join(folder, 'old.md'), join(folder, 'link.md'));
   };
   let offered: Choice<string>[] = [];
-  const h = await harness(['yes', choices => { offered = choices; return choices[1]!.value; }, 'stop'], respond, { setup });
+  const h = await harness(['yes', choices => { offered = choices; return choices[2]!.value; }, 'prepare', 'stop'], respond, { setup });
   try {
     const folder = join(h.state, 'requests');
-    assert.deepEqual(values(offered), [join(folder, 'new.md'), join(folder, 'old.md'), 'file', 'write', 'stop']);
-    assert.deepEqual(offered.slice(0, 2).map(choice => choice.label), ['Use new.md', 'Use the old slice']);
+    // "Describe your idea" is the first choice; the saved requests follow it.
+    assert.deepEqual(values(offered), ['idea', join(folder, 'new.md'), join(folder, 'old.md'), 'file', 'write', 'stop']);
+    assert.deepEqual(offered.slice(1, 3).map(choice => choice.label), ['Review new.md', 'Review the old slice']);
     assert.deepEqual(offered.find(choice => choice.value === 'file')?.label, 'Use another request file');
-    assert.ok(h.commands().includes(`prepare --request ${join(folder, 'old.md')}`));
+    const path = join(folder, 'old.md');
+    assert.deepEqual(h.calls.find(args => args[0] === 'prepare'), ['prepare', '--request', path, '--expect-digest', digest(await readFile(path)), '--expect-base', projectCheck.base]);
     assert.ok(!h.questions.includes('Path of the request file'));
+  } finally { await h.cleanup(); }
+});
+
+const producedRequest = renderBrief(
+  { title: 'Print an example', goal: 'Print the chosen line.', limits: ['Use one line.'], tests: ['Check the output.'], outOfScope: ['A second command.'] },
+  [{ question: 'Which line?', recommendation: 'OK', reason: 'The fixture expects it.' }], [{ answer: 'OK', recommended: true }],
+  'Preserve two spaces between the words.',
+);
+const savedSource = (choices: Choice<string>[]) => choices.find(choice => choice.value.endsWith('/saved.md'))!.value;
+async function seedSavedRequest(state: string) {
+  const folder = join(state, 'requests');
+  await mkdir(folder, { mode: 0o700 });
+  await writeFile(join(folder, 'saved.md'), producedRequest);
+}
+function savedResponse(args: string[]) {
+  switch (args[0]) {
+    case 'doctor': return readiness();
+    case 'status': return args.length === 1 ? { runs: [] } : { id, state: 'requested', next: [] };
+    case 'project': return projectCheck;
+    case 'prepare': return { id, reused: false };
+    default: return new Error(`unexpected command ${args.join(' ')}`);
+  }
+}
+
+test('a saved brief shows every section from the definition producer before the prepare decision', async () => {
+  const h = await harness(['yes', savedSource, (choices, lines, initial) => {
+    const page = lines.indexOf('PAGE Saved request');
+    assert.notEqual(page, -1); assert.equal(lines[page + 1], producedRequest);
+    assert.deepEqual(values(choices), ['stop', 'prepare', 'back']); assert.equal(initial, 'stop');
+    const explanation = lines.slice(page + 2).join(' ');
+    assert.match(explanation, /reserv|creat/i); assert.match(explanation, /reus|existing/i);
+    assert.match(explanation, /model call/i); assert.match(explanation, /authoris/i);
+    assert.match(explanation, /draft|Scout/i);
+    return 'prepare';
+  }, 'stop'], savedResponse, { setup: seedSavedRequest });
+  try {
+    assert.deepEqual(h.calls, [['doctor'], ['status'], ['project', 'check'],
+      ['prepare', '--request', join(h.state, 'requests', 'saved.md'), '--expect-digest', digest(producedRequest), '--expect-base', projectCheck.base], ['status', '--run', id]]);
+    assert.deepEqual(h.outcome, { run: id, interrupted: false });
+  } finally { await h.cleanup(); }
+});
+
+test('stop, back and interruption leave a reviewed saved file alone', async () => {
+  for (const action of ['stop', 'back', 'interrupt']) {
+    const controller = new AbortController();
+    const h = await harness(['yes', savedSource, (choices, lines) => {
+      assert.deepEqual(values(choices), ['stop', 'prepare', 'back']); assert.ok(lines.includes(producedRequest));
+      if (action === 'interrupt') { controller.abort(); return 'prepare'; }
+      return action;
+    }, ...(action === 'back' ? ['stop'] : [])], savedResponse, { setup: seedSavedRequest, signal: controller.signal });
+    try {
+      assert.deepEqual(h.calls, [['doctor'], ['status'], ['project', 'check']]);
+      assert.equal(h.questions.filter(q => q === 'Where is the request?').length, action === 'back' ? 2 : 1);
+      assert.deepEqual(h.outcome, { interrupted: action === 'interrupt' });
+      assert.equal(await readFile(join(h.state, 'requests', 'saved.md'), 'utf8'), producedRequest);
+    } finally { await h.cleanup(); }
+  }
+});
+
+test('saved preparation checks the bytes read after selection and rechecks the project and request after any failure', async () => {
+  const firstText = '\uFEFF# Saved\r\n\r\n\tTwo  words 👩‍💻\r\n', secondText = 'Fresh request.\n', nextBase = 'c'.repeat(40);
+  let path = '', base = projectCheck.base, busy = true;
+  const h = await harness([
+    'yes', async choices => { path = savedSource(choices); await writeFile(path, firstText); return path; },
+    async (_choices, lines) => { assert.ok(lines.includes(firstText)); await writeFile(path, secondText); return 'prepare'; },
+    'yes', savedSource, (_choices, lines) => { assert.ok(lines.includes(secondText)); base = nextBase; return 'prepare'; },
+    'yes', savedSource, 'prepare',
+    'yes', savedSource, 'prepare', 'stop',
+  ], args => {
+    if (args[0] === 'project') return { ...projectCheck, base };
+    if (args[0] === 'prepare') {
+      if (args[4] !== digest(readFileSync(path))) return new Error('the request file changed after review');
+      if (args[6] !== base) return new Error('the project base changed after review');
+      if (busy) { busy = false; return new Error('repository permit active for another run'); }
+    }
+    return savedResponse(args);
+  }, { setup: seedSavedRequest });
+  try {
+    const attempt = (text: string, sha: string) => [['project', 'check'], ['prepare', '--request', path, '--expect-digest', digest(text), '--expect-base', sha]];
+    assert.deepEqual(h.calls, [['doctor'], ['status'], ...attempt(firstText, projectCheck.base), ...attempt(secondText, projectCheck.base),
+      ...attempt(secondText, nextBase), ...attempt(secondText, nextBase), ['status', '--run', id]]);
+    assert.equal(h.questions.filter(q => q === 'Is this the correct project and file list?').length, 4);
+    const pages = h.lines.flatMap((line, n) => line === 'PAGE Saved request' ? [h.lines[n + 1]] : []);
+    assert.deepEqual(pages, [firstText, secondText, secondText, secondText]);
+    assert.deepEqual(h.outcome, { run: id, interrupted: false });
+  } finally { await h.cleanup(); }
+});
+
+test('an unreadable or unsafe saved file returns to the request choices without showing or preparing it', async () => {
+  const invalid: { content: Buffer | undefined; reason: string }[] = [
+    { content: Buffer.from([0xff]), reason: 'the request file is not valid UTF-8' },
+    { content: Buffer.alloc(60_001, 65), reason: 'saved request exceeds bounded file size (60000 bytes)' },
+    { content: Buffer.from(' \r\n\t'), reason: 'the request has no text' },
+    { content: Buffer.from(REQUEST_TEMPLATE.replaceAll('\n', '\r\n')), reason: 'the request has no text' },
+    ...['\r', '\u001b', '\u0000', '\u0085', '\u202e', '\u2066', '\u2028', '\u2029', '\ufeff'].map(character => ({
+      content: Buffer.from(`before${character}after`), reason: 'the request contains a character that cannot be shown safely',
+    })),
+    { content: undefined, reason: 'ENOENT' },
+  ];
+  for (const { content, reason } of invalid) {
+    const h = await harness(['yes', async choices => {
+      const path = savedSource(choices);
+      if (content) await writeFile(path, content); else await rm(path);
+      return path;
+    }, 'stop'], savedResponse, { setup: seedSavedRequest });
+    try {
+      assert.deepEqual(h.calls, [['doctor'], ['status'], ['project', 'check']]);
+      assert.equal(h.questions.filter(q => q === 'Where is the request?').length, 2);
+      assert.ok(!h.lines.includes('PAGE Saved request'));
+      const failures = h.lines.filter(line => line.startsWith('FAILED '));
+      assert.equal(failures.length, 1);
+      assert.ok(failures[0]!.startsWith(`FAILED Cannot review the saved request. ${reason}`), failures[0]!);
+    } finally { await h.cleanup(); }
+  }
+});
+
+test('review checks the private requests folder again after selection', async () => {
+  let folder = '';
+  const h = await harness(['yes', async choices => {
+    const path = savedSource(choices);
+    const other = `${folder}-other`;
+    await mkdir(other, { mode: 0o700 }); await writeFile(join(other, 'saved.md'), 'Outside the original folder.');
+    await rename(folder, `${folder}-original`); await symlink(other, folder);
+    return path;
+  }, 'stop'], savedResponse, { setup: async state => { folder = join(state, 'requests'); await seedSavedRequest(state); } });
+  try {
+    assert.deepEqual(h.calls, [['doctor'], ['status'], ['project', 'check']]);
+    assert.match(h.text(), /FAILED .*saved request/i);
+    assert.ok(!h.lines.includes('PAGE Saved request'));
+    assert.ok(!h.text().includes('Outside the original folder.'));
+  } finally { await h.cleanup(); }
+});
+
+test('a linked requests folder is not read', async () => {
+  const respond = (args: string[]) => args[0] === 'doctor' ? readiness() : args[0] === 'status' ? { runs: [] } : args[0] === 'project' ? projectCheck : new Error('unexpected');
+  const setup = async (state: string) => {
+    const elsewhere = join(state, 'elsewhere'); await mkdir(elsewhere, { mode: 0o700 });
+    await writeFile(join(elsewhere, 'other.md'), '# Other\n'); await symlink(elsewhere, join(state, 'requests'));
+  };
+  let offered: Choice<string>[] = [];
+  const h = await harness(['yes', choices => { offered = choices; return 'stop'; }], respond, { setup });
+  try {
+    assert.deepEqual(values(offered), ['idea', 'file', 'write', 'stop']);
+    assert.match(h.text(), /The saved requests are not shown: .*never a link/);
   } finally { await h.cleanup(); }
 });
 
@@ -266,15 +590,15 @@ test('a request title is its first heading, not a template section', () => {
 test('without saved requests the guide asks for a path', async () => {
   let offered: Choice<string>[] = [];
   const h = await harness(['yes', choices => { offered = choices; return 'stop'; }], args => args[0] === 'doctor' ? readiness() : args[0] === 'status' ? { runs: [] } : projectCheck);
-  try { assert.deepEqual(values(offered), ['file', 'write', 'stop']); assert.equal(offered[0]!.label, 'Use a request file'); } finally { await h.cleanup(); }
+  try { assert.deepEqual(values(offered), ['idea', 'file', 'write', 'stop']); assert.equal(offered[1]!.label, 'Use a request file'); } finally { await h.cleanup(); }
 });
 
-function terminal(pager: (text: string) => Promise<boolean> = async () => false, env: NodeJS.ProcessEnv = {}) {
+function terminal(pager: (text: string) => Promise<boolean> = async () => false, env: NodeJS.ProcessEnv = {}, columns = 60, rows = 24) {
   const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => undefined });
-  const output = Object.assign(new PassThrough(), { isTTY: true, columns: 60 });
+  const output = Object.assign(new PassThrough(), { isTTY: true, columns, rows });
   let written = ''; output.on('data', chunk => { written += chunk; });
   const keys = (text: string) => setImmediate(() => input.write(text));
-  return { ui: terminalUi(input, output, pager, env), keys, raw: () => written, screen: () => stripVTControlCharacters(written) };
+  return { ui: terminalUi(input, output, pager, env), keys, end: () => input.end(), output, raw: () => written, screen: () => stripVTControlCharacters(written) };
 }
 
 test('the terminal shows each path whole on its own line, as a link where the terminal draws links', () => {
@@ -289,6 +613,18 @@ test('the terminal shows each path whole on its own line, as a link where the te
   // Over SSH, a file link would name a path on the wrong computer.
   assert.equal(fileLink('/a.md', { TERM_PROGRAM: 'iTerm.app', SSH_CONNECTION: '10.0.0.1 1 10.0.0.2 22' }), '/a.md');
   assert.equal(fileLink('/a.md', {}), '/a.md');
+});
+
+test('the saved request pager and terminal fallback preserve paragraph breaks and spacing', async () => {
+  const body = '# Example\n\n  Keep  two spaces.\n\tKeep a tab.\nLast line.';
+  let paged = '';
+  const pager = terminal(async text => { paged = text; return true; });
+  await pager.ui.page('Saved request', body);
+  assert.ok(paged.includes(body));
+  const fallback = terminal();
+  fallback.keys('\r');
+  await fallback.ui.page('Saved request', body);
+  assert.ok(fallback.screen().includes(body)); assert.match(fallback.screen(), /End of Saved request/);
 });
 
 test('long text breaks at spaces with the list indent; a pager shows a file, and without one the file waits for an answer', async () => {
@@ -318,6 +654,11 @@ test('the terminal selects with arrow keys or a number, applies defaults and sto
   const t = terminal();
   t.keys('\x1b[B\r'); assert.equal(await t.ui.select('Which?', choices), 'b');
   t.keys('\x1b[A\r'); assert.equal(await t.ui.select('Which?', choices), 'c');
+  for (const columns of [40, 80]) {
+    const menu = terminal(undefined, {}, columns);
+    menu.keys('j\r'); assert.equal(await menu.ui.select('Which?', choices), 'b');
+    menu.keys('k\r'); assert.equal(await menu.ui.select('Which?', choices), 'c');
+  }
   t.keys('3'); t.keys('9'); t.keys('\r'); assert.equal(await t.ui.select('Which?', choices), 'c');
   assert.match(t.screen(), /2\. Second {2}\(a hint\)/); assert.match(t.screen(), /✔ Which\? Second/);
   t.keys('\r'); assert.equal(await t.ui.text('Calls', { initial: '12' }), '12');
@@ -327,6 +668,114 @@ test('the terminal selects with arrow keys or a number, applies defaults and sto
   t.keys('\x03'); await assert.rejects(t.ui.text('Path'), (error: unknown) => error instanceof GuideStop && error.interrupted);
   assert.equal(await t.ui.task('Work', async () => 5), 5); await assert.rejects(t.ui.task('Work', async () => { throw new Error('failed'); }), /failed/);
   assert.match(t.screen(), /✔ Work/); assert.match(t.screen(), /✖ Work/);
+});
+
+test('a narrow menu shows the full question, choices, controls and selected answer', async () => {
+  const t = terminal(undefined, {}, 40);
+  const question = 'Is this the correct project and file list?';
+  const label = 'Continue with this project and the listed files';
+  const hint = 'you can review the list again before you decide';
+  const choices = [{ value: 'yes', label, hint }, { value: 'stop', label: 'Stop here' }];
+  const selection = t.ui.select(question, choices, 'stop');
+  const frame = t.screen().replace(/\s+/g, ' ');
+  assert.ok(frame.endsWith('Current choice 2 '));
+  // Capture the menu before the first key. The final answer cannot satisfy these checks.
+  t.keys('\x1b[A\r');
+  assert.equal(await selection, 'yes');
+  for (const text of [question, label, hint, 'Enter to select', 'Ctrl-C to stop']) assert.ok(frame.includes(text), text);
+  assert.ok(t.screen().split('✔').at(-1)!.replace(/\s+/g, ' ').includes(`${question} ${label}`));
+  assert.equal(t.screen().replace(/\s+/g, ' ').split(hint).length - 1, 1, 'navigation does not print another copy of the menu');
+  const cancelled = t.ui.select(question, choices);
+  t.keys('\x03');
+  await assert.rejects(cancelled, (error: unknown) => error instanceof GuideStop && error.interrupted);
+});
+
+test('a long task label leaves room for elapsed time in a narrow terminal', async () => {
+  const label = 'Claude reads the project and writes the questions';
+  for (const columns of [40, 15, 5, 3, 1]) {
+    const t = terminal(undefined, {}, columns);
+    await t.ui.task(label, async () => {
+      const frame = t.screen().trim();
+      assert.ok(frame.length <= Math.max(1, columns - 1), `frame at ${columns} columns: ${frame}`);
+      if (columns >= 40) assert.match(frame, /^⠋ Claude /);
+      if (columns >= 5) assert.match(frame, /0 s$/);
+      else assert.ok(frame.length > 0);
+    });
+    assert.ok(t.screen().includes(label), 'the completion line retains the full task label');
+  }
+});
+
+test('menu redraws erase only their own rows, including on cancellation or input end', async () => {
+  const choices = [{ value: 'a', label: 'First' }, { value: 'b', label: 'Second' }];
+  const complete = '✔ Which? Second\n';
+  const title = '? Which?\n  1. First\n';
+  for (const [columns, expected] of [
+    [40, title + '  2. Second\n  Up/Down or a number to move. Enter to\n  select. Ctrl-C to stop.\nCurrent choice 2\n' + complete],
+    [80, title + '❯ 2. Second\n  Up/Down or a number to move. Enter to select. Ctrl-C to stop.\n' + complete],
+  ] as const) {
+    const t = terminal(undefined, {}, columns);
+    t.keys('\r');
+    assert.equal(await t.ui.select('Which?', choices, 'b'), 'b');
+    assert.equal(t.screen(), expected);
+  }
+  for (const [columns, rows, expectedRows] of [[80, 24, 4], [40, 24, 1], [80, 3, 1]] as const) {
+    for (const ending of ['enter', 'interrupt', 'end']) {
+      const t = terminal(undefined, {}, columns, rows);
+      t.ui.verbatim('Text above the menu');
+      const selection = t.ui.select('Which?', choices, 'b');
+      t.keys('kj1\x1b[B');
+      if (ending === 'enter') { t.keys('\r'); assert.equal(await selection, 'b'); }
+      else {
+        if (ending === 'end') setImmediate(t.end);
+        else t.keys('\x03');
+        await assert.rejects(selection, GuideStop);
+      }
+      const moves = [...t.raw().matchAll(/\x1b\[(\d+)A/g)].map(match => Number(match[1]));
+      assert.deepEqual(moves, Array(5).fill(expectedRows), `${columns} columns, ${rows} rows, ${ending}`);
+    }
+  }
+});
+
+test('long paths and wide characters stay visible; a resize preserves the earlier frame', async () => {
+  const t = terminal(undefined, {}, 80);
+  const options = [{ value: 'a', label: 'First' }, { value: 'b', label: 'Second' }];
+  const wide = t.ui.select('Which?', options);
+  assert.ok(t.screen().includes('❯ 1. First'), 'the wide menu starts with the moving highlight');
+  const beforeResize = t.screen().length;
+  t.output.columns = 40;
+  t.keys('2\r');
+  assert.equal(await wide, 'b');
+  assert.ok(!t.raw().includes('\x1b[4A'), 'the narrow screen cannot erase the previous wide frame');
+  assert.match(t.screen().slice(beforeResize), /^\? Which\?\n  1\. First\n  2\. Second\n[\s\S]*Current choice 2\n✔ Which\? Second\n$/);
+
+  const narrow = terminal(undefined, {}, 40);
+  const resized = narrow.ui.select('Which?', options, 'b');
+  const beforeKey = narrow.raw().length;
+  narrow.output.columns = 38;
+  narrow.keys('1\r');
+  assert.equal(await resized, 'a');
+  const firstUpdate = narrow.raw().slice(beforeKey).split('\n')[0]!;
+  assert.equal(stripVTControlCharacters(firstUpdate), 'Current choice 1');
+  assert.doesNotMatch(firstUpdate, /\x1b\[\d+A/, 'a resize leaves the earlier list and indicator in scrollback');
+  assert.ok(narrow.screen().endsWith('✔ Which? First\n'));
+
+  const path = '/' + 'x'.repeat(90);
+  const unicode = '界'.repeat(35);
+  for (const label of [path, unicode]) {
+    const term = terminal(undefined, {}, 80);
+    const choice = term.ui.select('Which?', [{ value: 'a', label }]);
+    assert.ok(term.screen().includes(label));
+    term.keys('\r');
+    await choice;
+    assert.deepEqual([...term.raw().matchAll(/\x1b\[(\d+)A/g)].map(m => Number(m[1])), [1]);
+  }
+  for (const [question, hint] of [['Résumé?', 'short'], ['Which?', '例']] as const) {
+    const term = terminal(undefined, {}, 80);
+    const choice = term.ui.select(question, [{ value: 'a', label: 'One', hint }]);
+    assert.ok(term.screen().endsWith('Current choice 1\n'));
+    term.keys('\r');
+    await choice;
+  }
 });
 
 test('the spinner draws each frame in one write with the cursor hidden and always shows the cursor again', async context => {

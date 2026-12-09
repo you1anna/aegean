@@ -195,7 +195,10 @@ test('any thrown value gives an error message and recovery advice', () => {
 test('every command except the guide accepts --json once', () => {
   const usages = commandHelp().split('\n').filter(line => line.startsWith('  ')).map(line => line.trim().split(' ')[0]!);
   assert.ok(usages.length > 20);
-  for (const name of usages.filter(name => name !== 'guide')) assert.equal(validateArguments([name, '--json']), undefined, name);
+  for (const name of usages.filter(name => name !== 'guide')) {
+    const args = name === 'define' ? [name, 'start', '--idea', 'idea.md'] : [name];
+    assert.equal(validateArguments([...args, '--json']), undefined, name);
+  }
   assert.throws(() => validateArguments(['guide', '--json']), /unknown option --json/);
   assert.throws(() => validateArguments(['status', '--json', '--json']), /duplicate option: --json/);
   assert.throws(() => validateArguments(['status', '--run', '--json']), /--run requires a value/);
