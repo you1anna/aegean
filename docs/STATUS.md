@@ -27,6 +27,16 @@ Expand the record for the result under review. Older installation and branch not
 <details>
 <summary>Source checks, host observations and trial history</summary>
 
+## Saved request review at `7274dd9`
+
+In a 40-column terminal check, the default **Stop here** choice kept the saved request and made no preparation call.
+In an 80-column check, **Prepare the run** passed the reviewed digest and project revision once. Both checks used a synthetic request.
+
+All 332 tests passed. Claude approved the runtime changes after independent inspection.
+The final edits clarified two documents and made the failure checks more specific. All 37 guide tests then passed again.
+
+The next step is human review. After installation, an operator trial should check whether the choices and their effects are clear.
+
 ## 8 December 2026: Describe an idea (slice 1 of the guided specification)
 
 The operator approved [slice 1](../openspec/changes/guided-specification/slice-1-plan.md) on 8 December 2026. The source is on a branch for a human-reviewed PR.
