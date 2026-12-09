@@ -2,8 +2,9 @@
 
 [Overview](../README.md) · [Workflow](WORKFLOW.md) · [Testing](TESTING.md) · [Status](STATUS.md)
 
-Aegean separates the contract, implementation and evidence. A deterministic coordinator controls each transition and external action.
-Models propose artifacts; code checks the gates; the human approves scope, publication and merge.
+Aegean separates request definition, specification, implementation and verification.
+The coordinator decides which action can run next. Model calls produce briefs, specifications, tests, code and review findings.
+You approve the brief if you start with an idea. You approve the specification and publication, then decide whether to merge.
 
 This page describes the source design. [Status](STATUS.md) records what trials established.
 
@@ -129,6 +130,8 @@ There is no general scheduler or background model polling.
 
 | Data | Owner |
 | --- | --- |
+| Idea, answers and brief revisions | Private definition records on the host. |
+| Request for the Scout | A private copy in the run record after preparation. |
 | Approved contract | Project OpenSpec files. |
 | Protected suite | Private verifier repository. |
 | Shared run state and permits | The verifier repository's separate `control` branch. |
@@ -143,6 +146,10 @@ A lost push response requires a remote read. Owner generations reject stale upda
 No timeout allows another host to take over automatically.
 
 ## Approval and evidence
+
+Brief approval saves the exact text the operator reviewed. For immediate preparation, the guide passes the brief digest and its base commit.
+If the operator reopens a saved request, the guide uses the text and project revision from that review.
+Preparation checks both before it creates or reuses a run. [Request preparation](../src/application/prepare.ts)
 
 Specification approval binds the exact contract. Publication approval binds the candidate, specification, protected suite and verification receipt.
 A revision invalidates the affected evidence and requires the relevant checks again.

@@ -12,7 +12,8 @@ See [source and installed versions](ENGINEERING.md#source-and-installed-versions
 | --- | --- |
 | Install and check a release | [Installation](#install-on-either-mac) · [Host commands](#host-commands) |
 | Configure a host or project | [Configuration files](#configuration-files) · [Configuration procedure](#configure-and-approve-billing-policy) |
-| Prepare a request and review its specification | [Interactive guide](#use-the-interactive-guide) · [Project and request](#prepare-the-project-and-the-request) |
+| Start with an idea or a saved request | [Describe an idea](#describe-an-idea) · [Review a saved request](#review-a-saved-request) |
+| Prepare a run and review its specification | [Interactive guide](#use-the-interactive-guide) · [Specification and approval](#specification-and-approval) |
 | Verify and publish | [Verification and publication](#verification-and-publication) |
 | Inspect or recover a run | [Run records](#run-records-and-debugging) · [Recovery](#recovery) |
 | Migrate or remove an installation | [Control migration](#control-migration) · [Uninstall and reinstall](#uninstall-and-reinstall) |
@@ -308,30 +309,38 @@ they do not grant permission for a trial or bypass readiness checks.
 
 ### Use the interactive guide
 
-At a terminal, start the guide in the root folder of the enrolled project:
+At a terminal, start the guide in the root folder of the enrolled project.
 
 ```sh
 aegean guide
 ```
+
+<details>
+<summary>View the guide's host check</summary>
+
+![The guide shows passing prerequisite checks and reports that this release still needs acceptance.](images/aegean-guide.png)
+
+</details>
 
 `aegean` without arguments at a terminal also starts the guide. The guide asks a question for each step.
 Select an answer with the arrow keys or a number, then press Enter. You do not copy a command or a run ID.
 If the guide cannot determine that the menu fits, it prints a numbered list. The last number below the list shows the current choice, including after a resize.
 The guide uses colour if the terminal supports it. To show plain text, set `NO_COLOR=1`.
 
-The guide does these steps in sequence:
+For a new request, the guide takes you through these steps.
 
 1. It checks the host with `doctor`. For a failed login, a stopped verifier or missing qualification evidence, it offers the command that corrects the check.
    For qualification, that command is `aegean qualify`. The guide then checks the host again.
-2. It reads the runs. If this host has an unfinished run, you can continue that run.
+2. It lists unfinished runs. To return to a run, select **Continue** beside its ID.
+   To reach the request menu, select **Start a new request** if the guide offers that choice.
 3. It checks the project and lists the committed files that the Scout reads.
-4. It takes the request. To make the request from an idea, select "Describe your idea", as [Describe an idea](#describe-an-idea) tells.
-   You can also use a file, or open your editor (`VISUAL` or `EDITOR`) on a new private request file.
-   To read a recent request, see [Review a saved request](#review-a-saved-request). To use another file, give its path.
-5. It prepares the run. If the release has no full acceptance, it asks for the pilot limits and starts the authorisation.
-   It refuses limits that cannot finish a run, as [configuration files](#configuration-files) describes. It does not offer saved limits of that kind.
-6. It starts the Scout draft. Then it shows the review summary and the specification folder.
-7. At the specification review, you can read each file, show the file paths for your editor, open the folder in your editor, record your edits, approve or cancel.
+4. Choose how to supply the request. You can [describe an idea](#describe-an-idea) or [review a saved request](#review-a-saved-request).
+   You can also supply a file by path or write a new private request in your editor (`VISUAL` or `EDITOR`).
+5. After brief approval or saved request review, choose whether to prepare a run. Preparation creates or reuses a run without a model call.
+6. For a new run on a release that still needs acceptance, choose **Authorise a pilot for this run**.
+   Review the [pilot limits](#configuration-files) before you confirm.
+7. Choose **Draft the specification**. When the Scout finishes, the guide shows the review summary and the specification folder.
+   Read the files. You can record edits, approve the specification or cancel the run.
 
 For each run, the guide shows the minutes that remain in the pilot authorisation. Below 15 minutes, this line is a warning.
 
@@ -352,8 +361,8 @@ The guide runs the same commands as the sections below, and it prints each comma
 It adds no permission and replaces no check. You type each authorisation and approval confirmation yourself.
 After the specification approval, the first choice stops the guide. The later stages use the commands in this document.
 
-The guide keeps two private files under `~/.local/state/aegean/`: the requests that you write in `requests/`, and the last limits that you entered in `pilot-limits.json`.
-Press Ctrl-C to stop the guide. The run keeps its state, and `aegean guide` continues it.
+The guide keeps private requests in `~/.local/state/aegean/requests/` and your last pilot limits in `~/.local/state/aegean/pilot-limits.json`.
+Press Ctrl-C to stop the guide. If you already prepared a run, open the guide again to continue it.
 The guide needs an interactive terminal. An agent must not operate it; a pipe or a script gets a failure and no effect.
 
 Synthetic checks cover menu navigation. The earlier guide reached specification review in a pilot. The [pilot notes](PILOT-NOTES.md) record subsequent trials.
@@ -362,10 +371,11 @@ No path link was opened in a real terminal.
 
 ### Review a saved request
 
-1. Confirm the project and file list at the project check.
-2. At the request step, select **Review** beside the request title. The list shows up to five recent requests, newest first.
-3. Read the complete current file. It includes any edits since you saved it.
-4. Close the pager to see the choices. If the pager cannot open, read the text in the terminal.
+1. If the guide lists an unfinished run, select **Start a new request**. This opens the project check.
+2. Confirm the project and file list.
+3. At the request step, select **Review** beside the request title. The list shows up to five recent requests, newest first.
+4. Read the complete current file. It includes any edits since you saved it.
+5. Close the pager to see the choices. If the pager cannot open, read the text in the terminal.
 
 | Choice | Result |
 | --- | --- |
@@ -382,8 +392,8 @@ If the stored run has different request bytes, inspect that run. If its state pr
 
 ### Describe an idea
 
-Use this route if you have an idea but no request file. Aegean asks questions about the idea and writes a short brief.
-The brief that you approve becomes the request file.
+Use this route to turn an idea into a private Markdown request. The brief records the goal, limits, tests of success and your decisions.
+Your approval saves the brief. You choose separately whether to prepare a run from it.
 The route needs passing prerequisite evidence for this host and release, as a pilot run does. If `doctor` shows a failed `pilot-prerequisites` check, run `aegean qualify` first.
 
 1. In the request step of the guide, select "Describe your idea".
