@@ -46,22 +46,23 @@ export async function restorePreparationGeneration(dir: string, local: LocalRun,
   await atomicJson(join(dir, 'run.json'), local);
 }
 
-/**
- * The text of an approved request file. The digest is of the bytes read, and the text keeps every byte, also a byte order mark,
- * so that the digest of the text is the same.
- */
-export function approvedRequest(bytes: Buffer, expected: string): string {
-  if (digest(bytes) !== expected) throw new Error('the request file differs from the approved request');
+/** Decode request text without changing its bytes, including a leading byte order mark. */
+export function decodeRequest(bytes: Buffer): string {
   try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
   catch { throw new Error('the request file is not valid UTF-8'); }
+}
+
+export function approvedRequest(bytes: Buffer, expected: string): string {
+  if (digest(bytes) !== expected) throw new Error('the request file changed after review');
+  return decodeRequest(bytes);
 }
 /** With `expect`, the request and the project base must be the approved ones; the check comes before any write or ledger use. */
 export async function prepareRun(repo: string, request: string, signal: AbortSignal, expect?: { digest: string; base: string }) {
   signal.throwIfAborted();
   if (!request.trim() || Buffer.byteLength(request)>60_000) throw new Error('request must contain 1–60000 bytes');
-  if (expect && digest(request)!==expect.digest) throw new Error('the request file differs from the approved request');
+  if (expect && digest(request)!==expect.digest) throw new Error('the request file changed after review');
   const checked=await checkProject(repo,signal);const host=await hostConfig();
-  if (expect && checked.base!==expect.base) throw new Error('the project base changed after the brief was approved; start a new idea');
+  if (expect && checked.base!==expect.base) throw new Error('the project base changed after review');
   const ledger=new GitLedger(host.controlRemote);
   const key=preparationKey(host.host,checked.repo,digest(request),checked.base,checked.projectPolicy);
   await prepareState();const intents=join(stateRoot(),'preparations');await mkdir(intents,{recursive:true,mode:0o700});
@@ -78,7 +79,7 @@ export async function prepareRun(repo: string, request: string, signal: AbortSig
     if(['archived','cancelled','escalated'].includes(run.state))throw new Error(`matching request already ended as ${run.state}: ${id}; revise the request for a new run`);
     const dir=join(stateRoot(),'runs',id),local=await loadLocalRun(dir);
     if(run.host!==host.host||local.repo!==checked.repo||local.base!==checked.base)throw new Error('preparation identity differs');
-    if(digest(await readBoundedEvidenceFile(local.sourceRequest,60_000))!==digest(request))throw new Error(expect?'the existing run request differs from the approved request':'preparation identity differs');
+    if(digest(await readBoundedEvidenceFile(local.sourceRequest,60_000))!==digest(request))throw new Error(expect?'the stored request for the existing run differs from the reviewed request':'preparation identity differs');
     if(local.generation===0){
       const unlock=await executionLock(dir);
       try {

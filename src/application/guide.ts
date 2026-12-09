@@ -2,8 +2,8 @@ import { basename, join, resolve } from 'node:path';
 import { lstat, readdir, writeFile } from 'node:fs/promises';
 import { ZodError } from 'zod';
 import { readBoundedEvidenceFile } from '../adapters/acceptance-evidence.js';
-import { atomicJson, privateDirectory } from '../adapters/files.js';
-import { expandHome } from '../adapters/terminal.js';
+import { atomicJson, privateDirectory, readBoundedFile } from '../adapters/files.js';
+import { clean, expandHome } from '../adapters/terminal.js';
 import { PilotLimitsSchema, parsePilotLimits } from '../domain/pilot-limits.js';
 import { GuideStop, ENDED, SPEC_FILES, REQUEST_TEMPLATE, SAVED_REQUEST_CHOICES, LIMIT_FIELDS, requestTitle, checkFix, checkLevel, limitFault, runChoices, type Choice, type GuideUi, type RunFacts } from '../domain/guide.js';
 import { reviewFlags, type ReviewSummary } from '../domain/scout.js';
@@ -11,7 +11,9 @@ import type { State } from '../domain/run.js';
 import { recoveryHint } from './cli-arguments.js';
 import { describeIdea } from './guide-idea.js';
 import { ProjectPreviewChanged } from './definition.js';
-import { DEFINITION_LIMITS } from '../domain/definition.js';
+import { digest } from '../domain/digest.js';
+import { decodeRequest } from './prepare.js';
+import { DEFINITION_LIMITS, displaySafe } from '../domain/definition.js';
 import type { Readiness } from './runtime.js';
 
 export interface Guide {
@@ -112,7 +114,7 @@ async function chooseRun(g: Guide, readiness: Readiness): Promise<string | undef
   }
 }
 
-async function project(g: Guide): Promise<string> {
+async function project(g: Guide): Promise<ProjectCheck> {
   g.ui.step('Project');
   for (;;) {
     const check = await command<ProjectCheck>(g, ['project', 'check'], { label: 'Check the project in this folder' });
@@ -126,7 +128,7 @@ async function project(g: Guide): Promise<string> {
     g.ui.note('To add a file, commit it and add its path to modelExecution.task.paths in aegean.json.');
     const choice = await g.ui.select('Is this the correct project and file list?', [{ value: 'yes', label: 'Yes, continue' }, { value: 'again', label: 'Check the project again' }, stop]);
     if (choice === 'stop') throw new GuideStop();
-    if (choice === 'yes') return context.digest;
+    if (choice === 'yes') return check;
   }
 }
 
@@ -140,9 +142,14 @@ async function writeRequest(g: Guide): Promise<string | undefined> {
     if (await g.ui.select('Is the request complete?', [{ value: 'yes', label: 'Yes, the file is saved' }, stop]) === 'stop') throw new GuideStop();
   }
   const text = (await readBoundedEvidenceFile(path, 60_000)).toString('utf8');
-  if (text.trim() && text.trim() !== REQUEST_TEMPLATE.trim()) return path;
+  if (hasRequestText(text)) return path;
   g.ui.warn(`The request has no text. The file stays at ${path}`);
   return undefined;
+}
+
+function hasRequestText(text: string): boolean {
+  const content = text.replaceAll('\r\n', '\n').trim();
+  return content !== '' && content !== REQUEST_TEMPLATE.trim();
 }
 
 /** Requests that the guide saved, newest first. Links, empty requests and unreadable files are left out. */
@@ -160,19 +167,45 @@ async function savedRequests(g: Guide): Promise<Choice<string>[]> {
     const path = join(folder, name);
     try {
       const info = await lstat(path);
-      if (!info.isFile()) continue;
+      if (!info.isFile() || !displaySafe(name)) continue;
       const text = (await readBoundedEvidenceFile(path, 60_000)).toString('utf8');
-      if (!text.trim() || text.trim() === REQUEST_TEMPLATE.trim()) continue;
+      if (!hasRequestText(text)) continue;
       found.push({ path, title: requestTitle(text) ?? name, modified: info.mtimeMs });
     } catch { continue; }
   }
   return found.sort((a, b) => b.modified - a.modified).slice(0, SAVED_REQUEST_CHOICES).map(request => ({
-    value: request.path, label: `Use ${request.title}`,
+    value: request.path, label: `Review ${request.title}`,
     hint: `${basename(request.path)}, ${new Date(request.modified).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`,
   }));
 }
 
-async function request(g: Guide, expectedContext: string): Promise<string> {
+/** Read the selected file again. The menu title can predate an edit. */
+async function reviewSavedRequest(g: Guide, path: string, project: ProjectCheck): Promise<string | undefined> {
+  let bytes: Buffer, text: string;
+  try {
+    await privateDirectory(join(g.state, 'requests'));
+    bytes = await readBoundedFile(path, 60_000, { description: 'saved request' });
+    text = decodeRequest(bytes);
+    if (!hasRequestText(text)) throw new Error('the request has no text');
+    // Keep normal Markdown spacing. A lone CR or another control could hide text on the terminal.
+    if (!displaySafe(text.replace(/\r\n|\n|\t/g, '')) || text.slice(1).includes('\uFEFF'))
+      throw new Error('the request contains a character that cannot be shown safely');
+  } catch (error) {
+    g.ui.bad(`Cannot review the saved request. ${clean((error as Error).message)}`);
+    return undefined;
+  }
+
+  await g.ui.page('Saved request', text);
+  g.ui.say(`Preparation creates a run for ${project.project.repository} at ${project.base.slice(0, 12)}, or reuses a matching run. It makes no model call.`);
+  g.ui.note('The guide then shows the run and its next steps. For a new run, you authorise a pilot if required and choose when to draft the specification.');
+  const next = await g.ui.select('What do you want to do with this request?', [
+    stop, { value: 'prepare', label: 'Prepare the run' }, { value: 'back', label: 'Choose another request' },
+  ]);
+  if (next === 'stop') throw new GuideStop();
+  return next === 'prepare' ? digest(bytes) : undefined;
+}
+
+async function request(g: Guide, project: ProjectCheck): Promise<string | undefined> {
   g.ui.step('Request');
   g.ui.say('Describe an idea, or use a request that gives the goal, the limits and the tests of success. The Scout proposes the design.');
   for (;;) {
@@ -184,21 +217,30 @@ async function request(g: Guide, expectedContext: string): Promise<string> {
       { value: 'write', label: 'Write the request now', hint: 'opens your editor' }, stop,
     ]);
     if (source === 'stop') throw new GuideStop();
-    if (source === 'idea') {
-      const approved = await describeIdea({ ui: g.ui, state: g.state, signal: g.signal, expectedContext, run: <T>(args: string[], mode: Mode) => command<T>(g, args, mode) });
+    let path: string | undefined;
+    let guards: string[] = [];
+    if (saved.some(choice => choice.value === source)) {
+      const reviewed = await reviewSavedRequest(g, source, project);
+      if (!reviewed) continue;
+      path = source;
+      guards = ['--expect-digest', reviewed, '--expect-base', project.base];
+    } else if (source === 'idea') {
+      const approved = await describeIdea({ ui: g.ui, state: g.state, signal: g.signal, expectedContext: project.agentContext.digest, run: <T>(args: string[], mode: Mode) => command<T>(g, args, mode) });
       if (!approved) continue;
       if (!approved.prepare) throw new GuideStop();
-      const prepared = await command<Prepared>(g, ['prepare', '--request', approved.request, '--expect-digest', approved.digest, '--expect-base', approved.base], { label: 'Prepare the run' });
-      if (!prepared) continue;
-      g.ui.good(`${prepared.id}${prepared.reused ? ' is the existing run for this request' : ' is ready'}. No model call occurred.`);
-      return prepared.id;
+      path = approved.request;
+      guards = ['--expect-digest', approved.digest, '--expect-base', approved.base];
+    } else if (source === 'write') {
+      path = await writeRequest(g);
+    } else {
+      path = resolve(expandHome(await g.ui.text('Path of the request file', { paths: true, validate: value => value ? undefined : 'Give a path.' })));
     }
-    const path = source === 'file'
-      ? resolve(expandHome(await g.ui.text('Path of the request file', { paths: true, validate: value => value ? undefined : 'Give a path.' })))
-      : source === 'write' ? await writeRequest(g) : source;
     if (!path) continue;
-    const prepared = await command<Prepared>(g, ['prepare', '--request', path], { label: 'Prepare the run' });
-    if (!prepared) continue;
+    const prepared = await command<Prepared>(g, ['prepare', '--request', path, ...guards], { label: 'Prepare the run' });
+    if (!prepared) {
+      if (guards.length) return undefined;
+      continue;
+    }
     g.ui.good(`${prepared.id}${prepared.reused ? ' is the existing run for this request' : ' is ready'}. No model call occurred.`);
     return prepared.id;
   }
@@ -367,8 +409,8 @@ export async function guide(g: Guide): Promise<GuideOutcome> {
     const readiness = await host(g);
     run = await chooseRun(g, readiness);
     while (!run) {
-      const context = await project(g);
-      try { run = await request(g, context); }
+      const checked = await project(g);
+      try { run = await request(g, checked); }
       catch (error) {
         if (!(error instanceof ProjectPreviewChanged)) throw error;
         g.ui.warn(error.message);

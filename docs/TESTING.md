@@ -32,6 +32,9 @@ Fixtures have their own subprocess limits and cleanup.
 Record the commands, exit status and duration. If a test fails, inspect and repeat the affected check before another full run.
 Do not repeat a passing full suite against unchanged source without a reason.
 
+For a usability check, reopen a synthetic saved request in the terminal guide. Ask the operator to find its final decision.
+Before the operator chooses an action, ask what preparation will do. Record the answer and the action in the trial notes.
+
 ## What the tests cover
 
 | Control | Test evidence |
@@ -44,6 +47,7 @@ Do not repeat a passing full suite against unchanged source without a reason.
 | Concurrent ownership and stale owner rejection | [Ledger permits](../test/ledger-permits.test.ts) and [ownership recovery](../test/ownership.test.ts). |
 | Interrupted effects, imports and publication | [Coordinator](../test/coordinator.test.ts), [Builder import](../test/builder-import.test.ts) and [process recovery](../test/process-recovery.test.ts). |
 | Git hooks, filters and configuration isolation | [Git safety](../test/git-safety.test.ts). |
+| Saved requests | [Guide tests](../test/guide.test.ts) check the full file display, the explicit choices, the digest and base passed to preparation, and a fresh review after failure. |
 | Request from an idea: the typed confirmation, the call limit, stage refusals, display-safe fields, exact request bytes and file publication without replacement | [Definition](../test/definition.test.ts) and [guide](../test/guide.test.ts). |
 | Layer import rules and import cycles | [Architecture](../test/architecture.test.ts). |
 | Release installation | [Installation](../test/installation.test.ts). |

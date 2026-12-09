@@ -15,6 +15,7 @@ This summary separates source behaviour from live evidence. Dated entries below 
 | Isolation | The VM design replaces a host process boundary that failed containment. Each release needs native qualification. | [Execution boundaries](ARCHITECTURE.md#execution-boundaries) and [acceptance](ACCEPTANCE.md). |
 | Installed release | A source merge does not update either host. Inspect the installed identity before use. | [Source and installed versions](ENGINEERING.md#source-and-installed-versions). |
 | Request from an idea | An operator approved a brief and saved it as a private request in one live trial. | [Pilot note](PILOT-NOTES.md#idea-pass-01--pilot-project--8-december-2026) and [Describe an idea](OPERATIONS.md#describe-an-idea). |
+| Review of a saved request | The guide source shows the full request before preparation. An operator trial of this handoff remains open. | [Operations](OPERATIONS.md#review-a-saved-request) and [test coverage](TESTING.md#what-the-tests-cover). |
 | secondary Mac | Installation and acceptance remain unverified in these records. | [Acceptance contract](ACCEPTANCE.md). |
 
 For a design walkthrough, read [architecture](ARCHITECTURE.md). For live work, use [operations](OPERATIONS.md) and the installed host checks.

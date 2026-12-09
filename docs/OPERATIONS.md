@@ -327,7 +327,7 @@ The guide does these steps in sequence:
 3. It checks the project and lists the committed files that the Scout reads.
 4. It takes the request. To make the request from an idea, select "Describe your idea", as [Describe an idea](#describe-an-idea) tells.
    You can also use a file, or open your editor (`VISUAL` or `EDITOR`) on a new private request file.
-   It lists the five newest requests in its `requests/` folder, by their first heading. To use another file, give its path.
+   To read a recent request, see [Review a saved request](#review-a-saved-request). To use another file, give its path.
 5. It prepares the run. If the release has no full acceptance, it asks for the pilot limits and starts the authorisation.
    It refuses limits that cannot finish a run, as [configuration files](#configuration-files) describes. It does not offer saved limits of that kind.
 6. It starts the Scout draft. Then it shows the review summary and the specification folder.
@@ -360,6 +360,26 @@ Synthetic checks cover menu navigation. The earlier guide reached specification 
 No real run used the pager, the file paths, the remaining-time line or the warning for a draft that is not complete.
 No path link was opened in a real terminal.
 
+### Review a saved request
+
+1. Confirm the project and file list at the project check.
+2. At the request step, select **Review** beside the request title. The list shows up to five recent requests, newest first.
+3. Read the complete current file. It includes any edits since you saved it.
+4. Close the pager to see the choices. If the pager cannot open, read the text in the terminal.
+
+| Choice | Result |
+| --- | --- |
+| **Stop here** (default) | The guide stops. The file stays saved. |
+| **Prepare the run** | Aegean creates a run record with a private copy of the request, or returns the matching run. The guide shows the run state and available actions. |
+| **Choose another request** | The guide returns to the request list. |
+
+Preparation makes no model call. Pilot authorisation, if required, and the specification draft are separate steps.
+
+Preparation checks the exact file bytes from this review and the base commit from the project check.
+If preparation fails after brief approval or after a later saved-request review, the guide repeats the project check.
+Confirm the project. Select the saved request to review its current text before another attempt.
+If the stored run has different request bytes, inspect that run. If its state prevents reuse, revise the request or choose another one.
+
 ### Describe an idea
 
 Use this route if you have an idea but no request file. Aegean asks questions about the idea and writes a short brief.
@@ -383,12 +403,14 @@ The calls make no change to the project. Claude writes only the text of the brie
 Aegean writes the headings and the Decisions section, which lists each question with its answer and the correction.
 
 Aegean saves the approved brief as `requests/idea-<ID>-r<N>.md`, with mode 0600. The guide then lists it with the saved requests.
-To prepare the run, the guide gives `prepare` the digest of the brief and the base commit.
+If you prepare the run immediately, the guide gives `prepare` the digest of the approved brief and its base commit.
 `prepare` refuses a request file with other bytes, or a project base that changed after the approval.
 
 If a call fails, stops or returns an answer that is not usable, the idea ends. The idea also ends if the brief does not fit the Scout context.
 An ended idea allows no further call, and its usage stays recorded. To start again, describe the idea again. This needs a new confirmation.
-If a step fails, the guide shows the error and its recovery advice, then returns to the request step. The error tells whether the idea ended. The guide does not continue an idea.
+If a `define` command fails, read the error to see whether the idea ended. The guide returns to the request step unless the project preview changed.
+A changed preview or a failed `prepare` after brief approval returns you to the project check.
+After a failed `prepare`, confirm the project and [review the saved request](#review-a-saved-request). Ctrl-C stops the guide.
 If the project policy, the base commit or the installed release changes, the next call is refused. The next call is also refused after the authorisation expires.
 
 You can also do the steps without the guide:
@@ -462,7 +484,8 @@ Prepare the request without a model call:
 aegean prepare --request /absolute/path/to/request.md
 ```
 
-The result contains the run ID. Repeated preparation returns the existing unfinished run or a specific recovery conflict.
+The result contains the run ID. Repeated preparation can return the matching run, including one in `human-merge-review` or `merged`.
+The `archived`, `cancelled` and `escalated` states prevent reuse. An ownership or integrity conflict also stops preparation.
 An older preparation can still hold a repository permit. If Aegean reports this conflict, inspect the run and its processes.
 After the owner stops, follow the [recovery procedure](#recovery).
 Use that ID and your reviewed limits file:

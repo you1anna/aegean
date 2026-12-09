@@ -28,7 +28,8 @@ This slice uses the 26 November limits: one call for all questions, one call for
 
 ## Acceptance criteria
 
-1. The request step offers "Describe your idea" as its first choice. The saved requests, "Use another request file" and "Write the request now" stay available, with their current behaviour.
+1. The original slice added "Describe your idea" as the first choice. It kept the saved-request list, "Use another request file" and "Write the request now".
+   The 9 December follow-up added [review before preparation](../../../docs/OPERATIONS.md#review-a-saved-request) to the saved-request list.
 2. Before the first model call, the operator types a confirmation through the existing human-decision control. The confirmation binds:
    the definition ID, the host, the repository, the base commit, the digest of the committed project policy, the idea digest, the release identity,
    the file list from the preview, the call allowance (3) and the expiry. Without an interactive terminal, or if the operator cancels, Aegean writes no definition folder.
@@ -278,7 +279,9 @@ The approved brief becomes the REQUEST, which the Scout treats as the task. A mo
 - The question call reads the same committed context as the Scout, up to about 60 KB. The idea and the prompt text use part of that limit.
 - Three typed confirmations for each run on a release without full acceptance (definition, pilot, specification approval) are the operator's accepted cost. A fully accepted release has no pilot step.
 - A brief can still miss a need or add one. The operator review of the complete brief and of the later specification are the controls; no automated meaning check exists in this slice.
-- The operator can still edit a saved request file before a later preparation from the saved-request list. Only the "Prepare the run" route directly after approval checks the digest.
+- In the original slice, only immediate preparation checked the digest of the approved brief. The saved list allowed later edits.
+  The 9 December follow-up checks the current file bytes and the current confirmed project base after a fresh review.
+  See [Review a saved request](../../../docs/OPERATIONS.md#review-a-saved-request).
 - If an upgrade replaces the current release during a guide session, the running guide keeps the release that the operator confirmed. A guide from the new release refuses that definition, because the release identity differs.
 - A separate local worktree has uncommitted edits to the `guided-specification` files from before PR #4. This PR changes the same files; the operator resolves any overlap.
 
@@ -341,7 +344,7 @@ New synthetic tests:
   - zero questions go directly to the brief;
   - a failed `define` command returns to the request step;
   - the idea and the answers never appear in a printed command, and the guide deletes each input file;
-  - the existing request routes keep their behaviour. Update the two menu-order tests for the new first choice and select the saved request by its path.
+  - the original slice kept the existing request routes. Its two menu-order tests selected the saved request by its path.
 - Terminal adapter: `verbatim` writes the text unchanged at a narrow width, including leading spaces and long lines.
 - Architecture: the existing layer and cycle tests pass.
 

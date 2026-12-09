@@ -63,7 +63,7 @@ test('an approved request keeps its exact bytes, also a byte order mark', () => 
   assert.equal(approvedRequest(Buffer.from(text), digest(text)), text);
   const decoded = approvedRequest(marked, digest(marked));
   assert.equal(decoded, '\ufeff' + text); assert.equal(digest(decoded), digest(marked));
-  assert.throws(() => approvedRequest(marked, digest(text)), /differs from the approved request/);
+  assert.throws(() => approvedRequest(marked, digest(text)), /the request file changed after review/);
   const invalid = Buffer.from([0xff, 0xfe]); assert.throws(() => approvedRequest(invalid, digest(invalid)), /not valid UTF-8/);
 });
 
@@ -223,13 +223,13 @@ test('an idea becomes an approved request in at most three calls, and prepare ch
     assert.notEqual(late.code, 0); assert.match(late.stderr, /stage accepted/);
 
     const prepare = (digestText: string, base: string) => f.cli(['prepare', '--request', accepted.request, '--expect-digest', digestText, '--expect-base', base]);
-    for (const [result, pattern] of [[await prepare('b'.repeat(64), started.base), /differs from the approved request/], [await prepare(revised.digest, 'c'.repeat(40)), /project base changed/]] as const) {
+    for (const [result, pattern] of [[await prepare('b'.repeat(64), started.base), /the request file changed after review/], [await prepare(revised.digest, 'c'.repeat(40)), /the project base changed after review/]] as const) {
       assert.notEqual(result.code, 0); assert.match(result.stderr, pattern);
     }
     // The raw bytes count: a byte order mark, which a decoder removes, is a different request.
     const marked = join(f.dir, 'marked.md'); await writeFile(marked, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(revised.brief)]));
     const bom = await f.cli(['prepare', '--request', marked, '--expect-digest', revised.digest, '--expect-base', started.base]);
-    assert.notEqual(bom.code, 0); assert.match(bom.stderr, /differs from the approved request/);
+    assert.notEqual(bom.code, 0); assert.match(bom.stderr, /the request file changed after review/);
     await assert.rejects(f.runDirs(), /ENOENT/);
     const half = await f.cli(['prepare', '--request', accepted.request, '--expect-digest', revised.digest]);
     assert.notEqual(half.code, 0); assert.match(half.stderr, /go together/);
@@ -237,7 +237,7 @@ test('an idea becomes an approved request in at most three calls, and prepare ch
     // A changed run copy is refused when the run is reused.
     const copy = (await f.local()).sourceRequest as string, original = await readFile(copy);
     await writeFile(copy, swap(original));
-    const changedCopy = await prepare(revised.digest, started.base); assert.notEqual(changedCopy.code, 0); assert.match(changedCopy.stderr, /differs/);
+    const changedCopy = await prepare(revised.digest, started.base); assert.notEqual(changedCopy.code, 0); assert.match(changedCopy.stderr, /the stored request for the existing run differs from the reviewed request/);
     await writeFile(copy, original);
     assert.equal(json(await prepare(revised.digest, started.base)).id, prepared.id);
     assert.equal(json(await prepare(revised.digest, started.base)).reused, true);

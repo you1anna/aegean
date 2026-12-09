@@ -72,6 +72,10 @@ function validate(raw:string[],args:string[]):string|undefined{
   return;
 }
 const hints:[RegExp,string][]=[
+  [/^the request file changed after review$/, 'Review the current request before you prepare it.'],
+  [/^the project base changed after review$/, 'Check the project revision again. Then review the saved request for that revision.'],
+  [/^the stored request for the existing run differs from the reviewed request$/, 'Inspect the existing run and its saved request before you retry.'],
+  [/^matching request already ended as /, 'Revise the request or choose another request for a new run.'],
   [/--run is required/,'Give the run identifier with --run ID. Run aegean status to list the runs. A run exists only after aegean prepare --request FILE.'],
   [/--request is required/,'Give the request file: aegean prepare --request FILE. Run the command in the project repository.'],
   [/(--limits|--expires-at) (is required|requires a value)/,'Give the reviewed limits file: aegean authorize-pilot --run ID --limits FILE.'],

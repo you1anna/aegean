@@ -52,7 +52,8 @@ aegean guide
 
 The guide covers the host check, the project check, the request, the pilot authorisation and the specification review.
 At the request step, you can [describe an idea](docs/OPERATIONS.md#describe-an-idea) instead of a request file. Aegean then asks questions and writes a brief for your approval.
-It shows each command before it runs it. See the [workflow](docs/WORKFLOW.md) for later stages.
+You can also read a saved request in full before you decide whether to prepare a run. See [Review a saved request](docs/OPERATIONS.md#review-a-saved-request).
+The guide shows each command before it runs it. See the [workflow](docs/WORKFLOW.md) for later stages.
 
 | Read next | Purpose |
 | --- | --- |
