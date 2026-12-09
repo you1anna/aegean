@@ -26,6 +26,21 @@ here is fixed through the normal branch and PR, then linked from its entry.
 - Follow-up: <issue, commit or PR>
 ```
 
+## Canary 02 — pilot project — 9 December 2026
+
+- Host and release: primary host, `0.1.0-570da777c648` (source `4cdb4c5`). The host prerequisites and project check passed.
+- Request: check one supplied record through the project's CLI.
+- Reached: `prepare` checked the request digest and project base. The saved request matched the source bytes.
+- Outcome: `status --run` reported `requested`, with pilot authorisation as the next step.
+- Usage at preparation: zero calls, zero tokens and zero active time.
+- During the saved-request trial on source `2309cce`, the operator continued this existing run and authorised a pilot.
+- At the session handoff, the guide showed **Draft the specification**. The recording showed no model call or saved-request review.
+- The run IDs, preparation records and saved request bytes matched the baseline. The live **Review** and **Stop here** checks remain open.
+- Later on 9 December, the Scout drafted the specification: 1 call, 35,934 tokens and about 2.4 active minutes. The run waits for specification review.
+- The draft has about 4,500 words, with 2,557 in the contract. The Scout noted that the request cites a brief page outside its context.
+- The pilot limits are 12 calls and 20 active minutes. These minutes cap each later execution stage, so about 17.6 minutes remain for the test Auditor, the Builder, verification and review. Publication is outside this limit.
+- Records: the console capture, diagnostic log and run record stay outside Git.
+
 ## Idea pass 01 — pilot project — 8 December 2026
 
 - Host and release: primary host, `0.1.0-570da777c648` (source `4cdb4c5`). Qualification and the prerequisite check passed.
