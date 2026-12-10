@@ -31,9 +31,9 @@ Expand the record for the result under review. Older installation and branch not
 
 Before the next pilot, a read-only Codex review checked the stages after specification approval. It used the installed code and synthetic captures of each operator screen.
 A measurement with the installed prompt functions confirmed one fault that stops a run. A real pilot draft had a 19 KB contract, and its project requires 32 KB of guidance files.
-The Builder input limit was 60,000 bytes. The first Builder call had 695 bytes to spare, and a repair with three review findings did not fit. The run would pause, and the frozen contract could not become shorter.
+The Builder input limit was 60,000 bytes. The first Builder call had 690 bytes to spare, and a repair with three review findings did not fit. The run would pause, and the frozen contract could not become shorter.
 Policy 0.8.1 raises the Builder input limit to 120,000 bytes. For that draft, the first Builder call then has about 60,000 bytes to spare.
-A new test fails if the shipped limit cannot hold a 30 KB contract, 32 KB of required guidance and a repair of 20 review findings in ASCII text.
+A new test fails if the shipped limit cannot hold a 30 KB contract, 32 KB of required guidance and a repair of 20 review findings in printable ASCII text, with quotes and backslashes that JSON escapes.
 The limit does not hold every valid repair. Longer contracts, findings in multibyte text or many failed requirements can still exceed it, and the run then pauses before the Builder starts.
 A change to context limits needs a new policy version and fresh qualification. Install the release, then run `aegean qualify`.
 
@@ -44,11 +44,12 @@ The review found other faults. They remain open, and the next pilot accepts thes
 - The protected suite can omit approved requirements, and the publication summary then omits them.
 - A role reads the contract from the worktree after approval, not from the approved commit.
 - The publication decision and the push do not check the pilot expiry.
-- Runs of different projects share one checkout of the private suite repository, and the suite push does not name its destination.
+- Runs of different projects share one checkout of the private suite repository. Aegean pushes the suite to `origin/main` without a check that `origin` is the intended private suite repository.
 - The active-time total omits some automated work, for example context preparation and the suite push.
 - The review diff and the publication summary can show a changed file only by name, for example when Git treats it as binary.
 - Recovery of a pull request saves and edits a pull request that it found by branch name before it checks the repository, base and commit.
 - The archive accepts the contract on the newest `main`, and it does not compare that contract with the approved digest.
+- After a policy change, `prepare` of a request that an older policy prepared at the same project revision returns the old run. That run cannot continue on the new release.
 - After the build, the guide gives no menu. Publication, merge and archive need commands, and the guide still says that it ends at specification approval.
 
 The review also asked whether branch rules can refuse the archive push to `main`. The pilot project has no branch rules that can refuse that push.

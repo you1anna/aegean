@@ -52,12 +52,13 @@ test('each role prompt carries only its own inputs', () => {
   assert.ok(reviewerPrompt('fail', ['E1', 'E2'], 'C', 'D').includes('Deterministic verification was fail.\nPUBLIC VERIFICATION FEEDBACK:\nE1\nE2\nCONTRACT:\nC\nDIFF:\nD'));
 });
 
-test('the shipped Builder limit holds the measured pilot workload and a repair of 20 ASCII review findings', () => {
+test('the shipped Builder limit holds the measured pilot workload and a repair of 20 printable ASCII review findings', () => {
   // A pilot draft had a 19 KB contract and its project required 32 KB of guidance; a repair with three findings did not fit in 60,000 bytes.
   // This covers that workload only. Longer contracts, multibyte findings or many failed requirements can still exceed the limit.
   const long = [['proposal.md', 4_000], ['design.md', 4_000], ['tasks.md', 2_000], ['specs/contract/spec.md', 20_000], [ALLOWED_PATHS, 200]] as const;
   const files = long.map(([path, bytes]) => ({ path, text: `### Requirement: Output\n${'x'.repeat(bytes)}` }));
-  const repair = { findings: Array.from({ length: 20 }, () => 'f'.repeat(1_000)), feedback: Array.from({ length: 20 }, (_, n) => `R${String(n + 1).padStart(3, '0')}: ${'h'.repeat(200)}`) };
+  // Quotes and backslashes double in the JSON of the prompt: the most that printable ASCII findings can take.
+  const repair = { findings: Array.from({ length: 20 }, () => '\\"'.repeat(500)), feedback: Array.from({ length: 20 }, (_, n) => `R${String(n + 1).padStart(3, '0')}: ${'h'.repeat(200)}`) };
   const requiredContext = 32_000, reserve = 256;
   assert.ok(Buffer.byteLength(builderPrefix(id, checks, verifier, files, repair)) + reserve + requiredContext <= POLICY.models.roles.builder.inputBytes);
 });
