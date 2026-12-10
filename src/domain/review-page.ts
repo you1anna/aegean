@@ -251,12 +251,13 @@ export function reviewPage(model: ReviewModel, documents: Readonly<Record<string
 <h1>${h(model.title)}</h1>
 ${faults.map(fault => `<p class="fault">${h(fault)}</p>`).join('\n')}
 <section><h2>What will be built</h2>${model.outcome.heading ? `<h3>${h(model.outcome.heading)}</h3>` : ''}${renderMarkdown(model.outcome.text)}</section>
-<section><h2>Requirements (${model.requirements.length})</h2>${model.requirementsFault ? `<p class="fault">${h(model.requirementsFault)}</p>` : `<p>The test writer numbers the requirements in this order.</p>${model.requirements.map(item => `<p class="req"><b>${h(item.id)}</b>${h(item.name)}<span class="statement">${h(item.statement)}</span></p>`).join('')}`}</section>
+<section><h2>Requirements (${model.requirements.length})</h2>${model.requirementsFault ? `<p class="fault">${h(model.requirementsFault)}</p>` : `<p>The test writer numbers the requirements in this order.</p>${model.requirements.map(item => `<p class="req"><b>${h(item.id)}</b>${h(item.name)}<span class="statement">${inline(item.statement)}</span></p>`).join('')}`}</section>
 <section><h2>Files the Builder may change</h2>${model.allowedPathsFault ? `<p class="fault">${h(model.allowedPathsFault)}</p>` : `<p>A path that ends with / allows each file below it. Aegean refuses a change to any other path.</p><ul>${model.allowedPaths.map(path => `<li><code>${h(path)}</code></li>`).join('')}</ul>`}</section>
 ${checks}
 <section><h2>Usage, limits and expiry</h2>${list(limitLines(model, now))}</section>
 <section><h2>What happens after approval</h2><ol>${nextStages(model).map(step => `<li>${h(step)}</li>`).join('')}</ol></section>
 <section><h2>Details</h2>
+${folded('proposal.md', 'Full proposal')}
 ${folded('specs/contract/spec.md', 'Full contract with scenarios')}
 ${folded('design.md', 'Design')}
 ${folded('tasks.md', 'Tasks')}

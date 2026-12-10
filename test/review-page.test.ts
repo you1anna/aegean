@@ -69,7 +69,7 @@ test('missing or invalid allowed paths, extra files and missing documents are re
 test('the page sections come in the agreed order and the details fold the full documents', () => {
   const html = reviewPage(reviewModel(documents(), facts), documents(), facts.now);
   assert.deepEqual(sectionOrder(html), ['What will be built', 'Requirements', 'Files the Builder may change', 'Check before you approve', 'Usage, limits and expiry', 'What happens after approval', 'Details']);
-  for (const label of ['Full contract with scenarios', 'Design', 'Tasks', 'Scout review notes']) assert.match(html, new RegExp(`<details><summary>${label} \\(`));
+  for (const label of ['Full proposal', 'Full contract with scenarios', 'Design', 'Tasks', 'Scout review notes']) assert.match(html, new RegExp(`<details><summary>${label} \\(`));
   assert.match(html, /<b>R001<\/b>Greeting output<span class="statement">The entry point SHALL print ok\.<\/span>/);
   assert.match(html, /Read-only review of a drafted specification\. This page changes nothing\. Run run-0+-0000-4000-8000-0+, revision c{12}, specification digest d{64}\./);
   assert.match(html, /<table><thead><tr><th>Part<\/th><th>Role<\/th><\/tr><\/thead><tbody><tr><td>cli<\/td><td>prints<\/td><\/tr><\/tbody><\/table>/);
@@ -85,7 +85,7 @@ test('a complete draft says that the Scout reports no open question and no uncov
 test('hostile document text stays visible as text and cannot run, navigate or load anything', () => {
   const hostile = [
     '# <script>alert(1)</script>', '<img src=x onerror="alert(2)">', '[click](javascript:alert(3))', '| a | b |', '| --- | --- |', '| <b onmouseover=x>cell</b> | `<i>` |',
-    '```', '<iframe src="https://example.invalid/"></iframe>', 'unclosed fence to the end', `long ${'x'.repeat(10_000)}`, 'evil ‮exe.txt and \u001b[31mred', '"quoted" & \'single\'',
+    '```', '<iframe src="https://example.invalid/"></iframe>', 'unclosed fence to the end', `long ${'x'.repeat(10_000)}`, 'evil \u202Eexe.txt and \u001b[31mred', '"quoted" & \'single\'',
   ].join('\n');
   const docs = documents({ 'proposal.md': hostile, 'design.md': hostile, 'specs/contract/spec.md': `${draft.requirements}\n### Requirement: <svg onload=x>\n\nThe <a href="javascript:x">link</a> SHALL work.\n` });
   const html = reviewPage(reviewModel(docs, facts), docs, facts.now);
@@ -145,9 +145,9 @@ test('the renderer covers the draft subset: headings below the page headings, li
 });
 
 test('one owner marks unsafe characters; displaySafe and clean use the same class', () => {
-  assert.equal(markUnsafe('a‮b⁦c‏d؜e\u0085f g\u007Fh\u001bi\rj\r\nk\tl\nm'), 'a⟨U+202E⟩b⟨U+2066⟩c⟨U+200F⟩d⟨U+061C⟩e⟨U+0085⟩f⟨U+2028⟩g⟨U+007F⟩h⟨U+001B⟩i⟨U+000D⟩j\nk\tl\nm');
-  for (const unsafe of ['‎', '‏', '؜']) { assert.equal(displaySafe(`a${unsafe}b`), false); assert.equal(clean(`a${unsafe}b`), 'ab'); }
-  assert.equal(clean('a b\nc', true), 'ab\nc');
+  assert.equal(markUnsafe('a\u202Eb\u2066c\u200Fd\u061Ce\u0085f\u2028g\u007Fh\u001bi\rj\r\nk\tl\nm'), 'a⟨U+202E⟩b⟨U+2066⟩c⟨U+200F⟩d⟨U+061C⟩e⟨U+0085⟩f⟨U+2028⟩g⟨U+007F⟩h⟨U+001B⟩i⟨U+000D⟩j\nk\tl\nm');
+  for (const unsafe of ['\u200E', '\u200F', '\u061C']) { assert.equal(displaySafe(`a${unsafe}b`), false); assert.equal(clean(`a${unsafe}b`), 'ab'); }
+  assert.equal(clean('a\u2029b\nc', true), 'ab\nc');
 });
 
 test('review notes with CRLF line ends give the same summary as LF; the shared wording keeps each reason', () => {

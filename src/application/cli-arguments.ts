@@ -10,7 +10,8 @@ const commands:Record<string,{usage:string;flags:string[];switches?:string[];rep
   prepare:{usage:'prepare --request FILE [--expect-digest HEX --expect-base SHA]',flags:['--request','--expect-digest','--expect-base']},start:{usage:'start --request FILE',flags:['--request']},
   'authorize-pilot':{usage:'authorize-pilot --run ID --limits FILE | --expires-at ISO --max-model-calls N --active-minutes N --max-repairs N --max-revisions N',flags:['--run','--limits','--expires-at','--max-model-calls','--active-minutes','--max-repairs','--max-revisions']},
   status:{usage:'status [--run ID]',flags:['--run']},resume:{usage:'resume --run ID',flags:['--run']},
-  approve:{usage:'approve --run ID',flags:['--run']},publish:{usage:'publish --run ID',flags:['--run']},cancel:{usage:'cancel --run ID',flags:['--run']},
+  'review-page':{usage:'review-page --run ID [--open]',flags:['--run'],switches:['--open']},
+  approve:{usage:'approve --run ID [--expect-commit SHA]',flags:['--run','--expect-commit']},publish:{usage:'publish --run ID',flags:['--run']},cancel:{usage:'cancel --run ID',flags:['--run']},
   recover:{usage:'recover --run ID --confirm-stopped',flags:['--run'],switches:['--confirm-stopped']},
   revise:{usage:'revise --run ID --scope implementation|contract',flags:['--run','--scope']},
   qualify:{usage:'qualify',flags:[]},
@@ -54,6 +55,7 @@ function validate(raw:string[],args:string[]):string|undefined{
   if(words>(spec.words??0))throw new Error(`unexpected arguments; ${commandHelp(args[0])}`);
   if(args.includes('--limits')&&['--expires-at','--max-model-calls','--active-minutes','--max-repairs','--max-revisions'].some(f=>args.includes(f)))throw new Error('limits file cannot be combined with individual pilot flags');
   if(args[0]==='verifier'&&args.includes('--confirm-stopped')&&args[1]!=='recover')throw new Error('--confirm-stopped is only valid for verifier recover');
+  if(args.includes('--expect-commit')&&!/^[a-f0-9]{40}$/.test(args[args.indexOf('--expect-commit')+1]!))throw new Error('--expect-commit needs a full 40-character commit identifier');
   if(args[0]==='prepare'&&args.includes('--expect-digest')!==args.includes('--expect-base'))throw new Error('--expect-digest and --expect-base go together');
   if(args[0]==='define'){
     const need:Record<string,string[]>={start:['--idea'],questions:['--definition'],brief:['--definition','--answers'],revise:['--definition','--correction'],accept:['--definition','--revision','--digest']};
@@ -84,6 +86,7 @@ const hints:[RegExp,string][]=[
   [/commit or preserve current work/,'Commit the project changes, push main to origin, then run the command again.'],
   [/start from the reviewed remote main revision/,'Make the local main branch and origin/main the same revision, then run the command again.'],
   [/required context (missing|exceeds)|protected or invalid required context/,'Correct modelExecution.task.paths in aegean.json. Run aegean project check to see the files that the agents read.'],
+  [/the specification changed after your review/,'Review the recorded revision again: aegean guide, or aegean review-page --run ID --open. Then approve it.'],
   [/specification head changed/,'Record the edit first: aegean resume --run ID. Then approve the recorded specification.'],
   [/committed aegean\.json must be a regular file|ENOENT.*aegean\.json/,'Run the command in the root folder of an enrolled project with a committed aegean.json file. See the enrolment procedure in the operations guide.'],
   [/prerequisite evidence (for this host|is not passing)/,'Qualify this host for this release: run aegean qualify, then aegean doctor --require prerequisites. If an observation fails again, read the operations guide; do not bypass it.'],
