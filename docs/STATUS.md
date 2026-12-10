@@ -12,7 +12,7 @@ This summary separates source behaviour from live evidence. Dated entries below 
 | --- | --- | --- |
 | Request from an idea | An operator approved a brief and saved it as a private request in one live trial. | [Pilot note](PILOT-NOTES.md#idea-pass-01--pilot-project--8-december-2026). |
 | Review of a saved request | Synthetic terminal checks covered both stopping after review and preparing a run. A live trial of these choices remains open. | [Recorded checks](#saved-request-review-at-7274dd9) and [operations](OPERATIONS.md#review-a-saved-request). |
-| Specification review | Real drafts reached human review on the primary host. A read-only review page and a new summary screen have synthetic checks only. | [Pilot notes](PILOT-NOTES.md) and [recorded checks](#specification-review-page-on-a-branch). |
+| Specification review | Real drafts reached human review on the primary host. A read-only review page and a new summary screen have synthetic checks only. | [Pilot notes](PILOT-NOTES.md) and [recorded checks](#specification-review-page-pr-7). |
 | Build, verification and review | Synthetic tests exercise these stages. A complete live run through merge and archive remains outstanding. | [Test coverage](TESTING.md#what-the-tests-cover) and dated source results below. |
 | Isolation | The VM design replaces a host process boundary that failed containment. Each release needs native qualification. | [Execution boundaries](ARCHITECTURE.md#execution-boundaries) and [acceptance](ACCEPTANCE.md). |
 | Installed release | A source merge does not update either host. Inspect the installed identity before use. | [Source and installed versions](ENGINEERING.md#source-and-installed-versions). |
@@ -32,17 +32,26 @@ Expand the record for the result under review. Older installation and branch not
 Before the next pilot, a read-only Codex review checked the stages after specification approval. It used the installed code and synthetic captures of each operator screen.
 A measurement with the installed prompt functions confirmed one fault that stops a run. A real pilot draft had a 19 KB contract, and its project requires 32 KB of guidance files.
 The Builder input limit was 60,000 bytes. The first Builder call had 695 bytes to spare, and a repair with three review findings did not fit. The run would pause, and the frozen contract could not become shorter.
-Policy 0.8.1 raises the Builder input limit to 120,000 bytes. A new test fails if the shipped limit cannot hold a 30 KB contract, 32 KB of required guidance and the largest review repair.
+Policy 0.8.1 raises the Builder input limit to 120,000 bytes. For that draft, the first Builder call then has about 60,000 bytes to spare.
+A new test fails if the shipped limit cannot hold a 30 KB contract, 32 KB of required guidance and a repair of 20 review findings in ASCII text.
+The limit does not hold every valid repair. Longer contracts, findings in multibyte text or many failed requirements can still exceed it, and the run then pauses before the Builder starts.
 A change to context limits needs a new policy version and fresh qualification. Install the release, then run `aegean qualify`.
 
-The review also found faults that do not stop a single run by one operator. They remain open:
+The review found other faults. They remain open, and the next pilot accepts these risks:
 
+- A provider failure with unknown token use pauses a run, and **Continue** cannot clear that pause. The run then needs cancellation and a new run.
+- An interruption during the archive can leave a merged run that recovery cannot finish.
 - The protected suite can omit approved requirements, and the publication summary then omits them.
 - A role reads the contract from the worktree after approval, not from the approved commit.
 - The publication decision and the push do not check the pilot expiry.
-- A provider failure with unknown token use pauses a run, and **Continue** cannot clear that pause.
-- An interruption during the archive can leave a merged run that recovery cannot finish.
+- Runs of different projects share one checkout of the private suite repository, and the suite push does not name its destination.
+- The active-time total omits some automated work, for example context preparation and the suite push.
+- The review diff and the publication summary can show a changed file only by name, for example when Git treats it as binary.
+- Recovery of a pull request saves and edits a pull request that it found by branch name before it checks the repository, base and commit.
+- The archive accepts the contract on the newest `main`, and it does not compare that contract with the approved digest.
 - After the build, the guide gives no menu. Publication, merge and archive need commands, and the guide still says that it ends at specification approval.
+
+The review also asked whether branch rules can refuse the archive push to `main`. The pilot project has no branch rules that can refuse that push.
 
 ## Specification review page (PR #7)
 

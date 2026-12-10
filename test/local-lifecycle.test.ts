@@ -7,6 +7,7 @@ import { fixture } from './helpers/coordinator.js';
 import { command } from '../src/adapters/process.js';
 import { digest } from '../src/domain/digest.js';
 import { defaultBudget } from '../src/domain/budgets.js';
+import { POLICY } from '../src/domain/workflow-policy.js';
 
 // Test-only coordinator edge. No unattended production flag or environment bypass.
 async function decision(f: Awaited<ReturnType<typeof fixture>>, action: string, options = {}, during = '') {
@@ -236,10 +237,11 @@ test('required Builder contract overflow persists a pause before Builder launch'
   const f = await fixture({ approvalMode: 'local' });
   try {
     ok(await f.start()); const local = await f.local(); const id = (await f.current()).id;
-    await writeFile(join(local.worktree, 'openspec/changes', id, 'design.md'), 'x'.repeat(70_000));
+    const limit = POLICY.models.roles.builder.inputBytes;
+    await writeFile(join(local.worktree, 'openspec/changes', id, 'design.md'), 'x'.repeat(limit + 1));
     ok(await f.resume()); ok(await decision(f, 'approve'));
     assert.notEqual((await f.resume()).code, 0); assert.equal((await f.current()).state, 'paused');
-    assert.match((await f.current()).reason!, /required Builder context design.md exceeds 60000 bytes/);
+    assert.match((await f.current()).reason!, new RegExp(`required Builder context design.md exceeds ${limit} bytes`));
     assert.equal((await f.events()).filter(e => e.role === 'builder').length, 0);
   } finally { await f.cleanup(); }
 });
