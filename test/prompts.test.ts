@@ -4,6 +4,7 @@ import { digest } from '../src/domain/digest.js';
 import { ALLOWED_PATHS } from '../src/domain/allowed-paths.js';
 import { testAuditorPrompt, builderPrefix, reviewerPrompt } from '../src/domain/prompts.js';
 import { CASE_LIMITS, caseRules } from '../src/domain/verifier-contract.js';
+import { POLICY } from '../src/domain/workflow-policy.js';
 
 const id = 'run-00000000-0000-4000-8000-000000000000';
 const checks = [['node', '--check', 'app.cjs']];
@@ -49,4 +50,13 @@ test('each role prompt carries only its own inputs', () => {
   assert.ok(repair.includes('\nIndependent review findings: ["F"]\nPublic acceptance feedback: ["P"]\nAPPROVED CONTRACT:\n'));
   assert.ok(!reviewerPrompt('pass', [], 'C', 'D').includes('PUBLIC VERIFICATION FEEDBACK'));
   assert.ok(reviewerPrompt('fail', ['E1', 'E2'], 'C', 'D').includes('Deterministic verification was fail.\nPUBLIC VERIFICATION FEEDBACK:\nE1\nE2\nCONTRACT:\nC\nDIFF:\nD'));
+});
+
+test('the shipped Builder limit holds a long contract, the required project context and the largest review repair', () => {
+  // A pilot draft had a 19 KB contract and its project required 32 KB of guidance; a repair with three findings did not fit in 60,000 bytes.
+  const long = [['proposal.md', 4_000], ['design.md', 4_000], ['tasks.md', 2_000], ['specs/contract/spec.md', 20_000], [ALLOWED_PATHS, 200]] as const;
+  const files = long.map(([path, bytes]) => ({ path, text: `### Requirement: Output\n${'x'.repeat(bytes)}` }));
+  const largestRepair = { findings: Array.from({ length: 20 }, () => 'f'.repeat(1_000)), feedback: Array.from({ length: 20 }, (_, n) => `R${String(n + 1).padStart(3, '0')}: ${'h'.repeat(200)}`) };
+  const requiredContext = 32_000, reserve = 256;
+  assert.ok(Buffer.byteLength(builderPrefix(id, checks, verifier, files, largestRepair)) + reserve + requiredContext <= POLICY.models.roles.builder.inputBytes);
 });

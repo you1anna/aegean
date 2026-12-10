@@ -27,7 +27,26 @@ Expand the record for the result under review. Older installation and branch not
 <details>
 <summary>Source checks, host observations and trial history</summary>
 
-## Specification review page on a branch
+## 10 December 2026: Builder input limit (policy 0.8.1)
+
+Before the next pilot, a read-only Codex review checked the stages after specification approval. It used the installed code and synthetic captures of each operator screen.
+A measurement with the installed prompt functions confirmed one fault that stops a run. A real pilot draft had a 19 KB contract, and its project requires 32 KB of guidance files.
+The Builder input limit was 60,000 bytes. The first Builder call had 695 bytes to spare, and a repair with three review findings did not fit. The run would pause, and the frozen contract could not become shorter.
+Policy 0.8.1 raises the Builder input limit to 120,000 bytes. A new test fails if the shipped limit cannot hold a 30 KB contract, 32 KB of required guidance and the largest review repair.
+A change to context limits needs a new policy version and fresh qualification. Install the release, then run `aegean qualify`.
+
+The review also found faults that do not stop a single run by one operator. They remain open:
+
+- The protected suite can omit approved requirements, and the publication summary then omits them.
+- A role reads the contract from the worktree after approval, not from the approved commit.
+- The publication decision and the push do not check the pilot expiry.
+- A provider failure with unknown token use pauses a run, and **Continue** cannot clear that pause.
+- An interruption during the archive can leave a merged run that recovery cannot finish.
+- After the build, the guide gives no menu. Publication, merge and archive need commands, and the guide still says that it ends at specification approval.
+
+## Specification review page (PR #7)
+
+Merged as `eb9a922` on 10 December 2026. The primary host installed and qualified that release on the same day.
 
 On 10 December 2026 the operator found the specification review screen of the guide unclear.
 A branch adds a read-only review page and a new summary screen. The summary and the page read the committed files of the recorded revision,
@@ -43,7 +62,7 @@ Each of 39 new guards was removed in turn. A test failed for 38 of them. The rem
 No test covers an edit and restore of `review-notes.md` while the approval prompt is built, or a Git read failure of the notes after a successful listing.
 
 A render of a private copy of one real draft matched its proposal and contract. No live run has used the page or the new screen.
-The next step is human review of the pull request. Only an operator review of a live draft can show whether the page is clear.
+Only an operator review of a live draft can show whether the page is clear.
 
 ## Saved request review at `7274dd9`
 
