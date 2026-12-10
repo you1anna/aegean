@@ -665,7 +665,10 @@ test('a killed process keeps the lock and the charge; Ctrl-C ends the idea and r
     await assert.rejects(stat(join(f.state, 'definitions', stopped, 'executing')), /ENOENT/);
     assert.equal((await defineCalls(f)).length, 2);
   } finally {
-    for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch { /* already stopped */ } }
+    // Stop the CLIs first, then every synthetic provider that a CLI started, including one not yet recorded above.
+    await f.stop();
+    for (const event of await defineCalls(f)) if (event.pid) pids.push(Number(event.pid));
+    for (const pid of new Set(pids)) { try { process.kill(pid, 'SIGKILL'); } catch { /* already stopped */ } }
     await f.cleanup();
   }
 });

@@ -62,12 +62,26 @@ export async function fixture(options: { approvalMode?: 'local' | 'github-commen
   await realGit(['clone','--bare',verifier,control]); await realGit(['remote','add','origin','git@github.com:fixture/verifier.git'],verifier); await realGit(['fetch','origin'],verifier);
   const request=join(dir,'request.md'); await writeFile(request,'Make the synthetic CLI output ok.');
   const cli=(args:string[],signal?:AbortSignal):Promise<Result> => command(process.execPath,[join(root,'dist/src/cli.js'),...args],{cwd:repo,env,timeoutMs:120000,...(signal?{signal}: {})});
+  // Every interactive CLI stays known to the fixture, so that cleanup can stop it before the fixture is removed.
+  const launched:{child:ReturnType<typeof spawn>;done:Promise<{code:number|null;stdout:string;stderr:string}>}[]=[];
   const interactive=(args:string[])=>{
     const child=spawn(process.execPath,[join(root,'dist/src/cli.js'),...args],{cwd:repo,env,stdio:['ignore','pipe','pipe']});
     let stdout='',stderr='';child.stdout.on('data',b=>stdout+=b);child.stderr.on('data',b=>stderr+=b);
     const timer=setTimeout(()=>child.kill('SIGKILL'),120000);
     const done=new Promise<{code:number|null;stdout:string;stderr:string}>(resolve=>child.on('close',code=>{clearTimeout(timer);resolve({code,stdout,stderr});}));
-    return {child,done};
+    const handle={child,done};launched.push(handle);return handle;
+  };
+  /** Interrupts each interactive CLI that still runs, as an operator would, and waits until it has exited. */
+  const stop=async()=>{
+    for(const {child,done} of launched){
+      if(child.exitCode===null&&child.signalCode===null){
+        child.kill('SIGINT');
+        let timer:NodeJS.Timeout|undefined;
+        const stopped=await Promise.race([done.then(()=>true),new Promise<boolean>(resolve=>{timer=setTimeout(()=>resolve(false),10000);})]);
+        clearTimeout(timer);if(!stopped)child.kill('SIGKILL');
+      }
+      await done;
+    }
   };
   const scenario=async(value:Record<string,unknown>)=>writeFile(join(home,'scenario.json'),JSON.stringify(value));
   const ledger=async()=>JSON.parse(await realGit(['--git-dir',control,'show','control:control.json']));
@@ -76,7 +90,7 @@ export async function fixture(options: { approvalMode?: 'local' | 'github-commen
   const events=async():Promise<Record<string,unknown>[]>=>{try{return (await readFile(join(home,'events.jsonl'),'utf8')).trim().split('\n').filter(Boolean).map(s=>JSON.parse(s));}catch{return [];}};
   const start=()=>cli(['start','--request',request]);
   const resume=async(signal?:AbortSignal)=>cli(['resume','--run',(await current()).id],signal);
-  const cleanup=()=>rm(dir,{recursive:true,force:true});
+  const cleanup=async()=>{await stop();await rm(dir,{recursive:true,force:true});};
   const merge=async()=>realGit(['--git-dir',remote,'update-ref','refs/heads/main',(await current()).commit!]);
-  return {dir,home,root,repo,verifier,state,remote,control,env,git,realGit,cli,interactive,scenario,ledger,current,local,events,start,resume,cleanup,merge,runDirs:()=>readdir(join(state,'runs'))};
+  return {dir,home,root,repo,verifier,state,remote,control,env,git,realGit,cli,interactive,stop,scenario,ledger,current,local,events,start,resume,cleanup,merge,runDirs:()=>readdir(join(state,'runs'))};
 }

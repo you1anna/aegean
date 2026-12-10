@@ -7,6 +7,7 @@ import { command } from '../src/adapters/process.js';
 import { outputMode, toPlain, toJson, clean, label, splitCommand, parseResultText, renderResult, renderError, errorPayload, type View, type Paint } from '../src/application/cli-output.js';
 import { validateArguments, commandHelp } from '../src/application/cli-arguments.js';
 import { checkLevel } from '../src/domain/guide.js';
+import { fixture } from './helpers/coordinator.js';
 
 const plain: View = { width: 100, paint: (_style, text) => text };
 const wide: View = { width: 400, paint: (_style, text) => text };
@@ -224,8 +225,14 @@ test('through a pipe, the command line keeps the JSON contract for results and f
       const result = await project(args);
       assert.equal(result.code, 1); assert.equal(result.stderr, plainCheck.stderr, `--json changes the command: ${args.join(' ')}`);
     }
-    assert.doesNotMatch((await project(['auth', 'status', '--json'])).stderr, /Usage: aegean auth/, 'auth status --json reads the status, not a provider named --json');
   } finally { await rm(outside, { recursive: true, force: true }); }
+  // A private HOME and synthetic provider CLIs: the operator's real login state is never read.
+  const f = await fixture({ prerequisitesOnly: true });
+  try {
+    const auth = await f.cli(['auth', 'status', '--json']);
+    assert.equal(auth.code, 0, `auth status --json reads the status, not a provider named --json: ${auth.stderr}`);
+    assert.deepEqual(JSON.parse(auth.stdout), { codex: true, claude: true });
+  } finally { await f.cleanup(); }
   const failed = await cli(['status', '--run', 'nope']);
   assert.equal(failed.code, 1); assert.equal(failed.stdout, '');
   assert.deepEqual(JSON.parse(failed.stderr), { error: 'invalid run identifier', recovery: 'Copy the complete run identifier from aegean status.' });
