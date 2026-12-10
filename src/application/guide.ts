@@ -5,8 +5,10 @@ import { readBoundedEvidenceFile } from '../adapters/acceptance-evidence.js';
 import { atomicJson, privateDirectory, readBoundedFile } from '../adapters/files.js';
 import { clean, expandHome } from '../adapters/terminal.js';
 import { PilotLimitsSchema, parsePilotLimits } from '../domain/pilot-limits.js';
-import { GuideStop, ENDED, SPEC_FILES, REQUEST_TEMPLATE, SAVED_REQUEST_CHOICES, LIMIT_FIELDS, requestTitle, checkFix, checkLevel, limitFault, runChoices, type Choice, type GuideUi, type RunFacts } from '../domain/guide.js';
-import { reviewFlags, type ReviewSummary } from '../domain/scout.js';
+import { GuideStop, ENDED, SPEC_FILES, REQUEST_TEMPLATE, SAVED_REQUEST_CHOICES, LIMIT_FIELDS, requestTitle, checkFix, checkLevel, limitFault, runChoices, moreChoices, type Choice, type GuideUi, type RunAction, type RunFacts } from '../domain/guide.js';
+import type { ReviewSummary } from '../domain/scout.js';
+import type { ReviewModel } from '../domain/review-page.js';
+import type { ReviewPageResult } from './review-page.js';
 import type { State } from '../domain/run.js';
 import { recoveryHint } from './cli-arguments.js';
 import { describeIdea } from './guide-idea.js';
@@ -32,7 +34,9 @@ interface Listing { runs: { id: string; host: string; state: string }[] }
 interface ProjectCheck { base: string; project: { repository: string }; agentContext: { digest: string; files: { path: string; bytes: number; required: boolean }[]; omitted: string[]; bytes: number; limitBytes: number } }
 interface Prepared { id: string; reused: boolean }
 interface Resumed { blocked?: string; action?: string; pr?: number }
-interface RunStatus { state: State; reason?: string; error?: string; spec?: string; pilot?: { expiresAt: string }; specification?: string; review?: ReviewSummary; next?: string[] }
+interface RunStatus { state: State; reason?: string; error?: string; spec?: string; specCommit?: string; pilot?: { expiresAt: string }; specification?: string; review?: ReviewSummary; next?: string[] }
+/** The verified summary that the operator saw, and the recorded commit that it describes. Approve names this commit. */
+interface Reviewed { specCommit: string; summary: ReviewModel }
 type Mode = { label: string; echo?: boolean } | 'terminal';
 
 const stop = { value: 'stop', label: 'Stop here' } as const;
@@ -285,32 +289,39 @@ async function authorise(g: Guide, id: string): Promise<void> {
   if (await command(g, ['authorize-pilot', '--run', id, '--limits', path], 'terminal')) g.ui.good('The pilot is authorised. No model call occurred.');
 }
 
+/** The longest line of model text that the summary of a drafted specification shows. */
+const SUMMARY_LINE = 120;
+const oneLine = (text: string) => { const safe = clean(text); return safe.length > SUMMARY_LINE ? `${safe.slice(0, SUMMARY_LINE - 1)}…` : safe; };
+
+/** The summary of a drafted specification. It comes from the committed revision, never from the worktree. */
+function describeDraft(g: Guide, reviewed: Reviewed | undefined, complete: boolean): void {
+  if (!reviewed) { g.ui.warn('The guide shows the specification only after it verifies the recorded revision.'); return; }
+  const s = reviewed.summary, n = s.requirements.length, paths = s.allowedPaths.length;
+  g.ui.say(`What will be built: ${oneLine(s.title)}`);
+  if (!complete) { if (s.advice) g.ui.warn(s.advice); return; }
+  g.ui.say(`${n} ${n === 1 ? 'requirement' : 'requirements'} for the test writer. The Builder may change ${paths} ${paths === 1 ? 'path' : 'paths'}.`);
+  for (const fault of [s.requirementsFault, s.allowedPathsFault]) if (fault) g.ui.bad(clean(fault));
+  for (const group of s.warnings) {
+    g.ui.warn(`${group.heading}:`);
+    for (const item of group.items) g.ui.say(`  - ${clean(item)}`);
+  }
+  if (s.advice) g.ui.note(s.advice);
+  g.ui.note('Choose "Review in the browser" to read the complete specification. The page is read-only.');
+}
+
 /** Shows the run. The complete text appears once for each state and specification revision; later it is short. */
-function describe(g: Guide, status: RunStatus, facts: RunFacts, expiry: number | undefined, complete: boolean): void {
+function describe(g: Guide, status: RunStatus, facts: RunFacts, expiry: number | undefined, complete: boolean, reviewed: Reviewed | undefined): void {
   if (facts.pilotExpired) { for (const line of status.next ?? []) g.ui.warn(line); return; }
   if (expiry !== undefined && !ENDED.includes(status.state)) {
     const minutes = Math.floor((expiry - g.now()) / 60_000);
     const text = `The pilot authorisation ends in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}, at ${new Date(expiry).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}. You cannot extend it.`;
     if (minutes < 15) g.ui.warn(`${text} After that time you can only cancel this run.`); else g.ui.note(text);
   }
-  const list = (title: string, items: string[]) => { if (items.length) { g.ui.warn(title); for (const item of items) g.ui.say(`  - ${item}`); } };
   switch (status.state) {
     case 'requested':
       if (!status.pilot && !facts.acceptedRelease) g.ui.say('This release has no full acceptance. A pilot authorisation with limits is necessary before the first model call.');
       break;
-    case 'spec-drafted':
-      if (complete) {
-        g.ui.say(`Specification folder: ${status.specification ?? 'not available on this host'}`);
-        if (status.review) {
-          list('Project rules that limited the request:', status.review.projectRulesThatLimitedTheRequest);
-          list('Open questions that you must answer:', status.review.openQuestions);
-          list('Needs that the draft does not cover:', status.review.notCovered);
-        }
-        g.ui.note('The Scout wrote the review notes. They are not verification evidence. Read them before you approve.');
-        g.ui.note('Edit only the specification folder. If the request or the project guidance is wrong, cancel the run.');
-      }
-      if (facts.flags) g.ui.warn(`The draft is not complete: ${facts.flags}. Correct the specification files, or cancel the run and correct the request.`);
-      break;
+    case 'spec-drafted': describeDraft(g, reviewed, complete); break;
     case 'paused': g.ui.warn(`The run paused: ${status.reason ?? 'no reason recorded; inspect the private diagnostic log'}`); break;
     case 'spec-approved': case 'tests-staged': case 'building': case 'verifying': case 'reviewing': case 'repair':
       g.ui.say('The specification is approved. The next stage makes model calls for the protected tests and the build.');
@@ -352,25 +363,64 @@ async function read(g: Guide, folder: string): Promise<void> {
   }
 }
 
+/**
+ * Reads the verified summary of the recorded revision. The call echoes no command and shows no path.
+ * Nothing means that the revision could not be verified; the command output gives the reason.
+ */
+async function readSummary(g: Guide, id: string): Promise<Reviewed | undefined> {
+  const result = await command<ReviewPageResult>(g, ['review-page', '--run', id], { label: 'Read the recorded specification', echo: false });
+  return result?.summary ? { specCommit: result.specCommit, summary: result.summary } : undefined;
+}
+
+/** Writes the page of the recorded revision and opens it. The path appears whether the browser opens or not. */
+async function openPage(g: Guide, id: string): Promise<void> {
+  const result = await command<ReviewPageResult>(g, ['review-page', '--run', id, '--open'], { label: 'Write the review page', echo: false });
+  if (!result) return;
+  if (!result.path) { g.ui.bad(`Cannot write the review page: ${clean(result.writeError ?? 'no reason given')}`); return; }
+  if (result.opened) g.ui.good('The review page is open in your browser. It is read-only.');
+  else g.ui.warn('The browser did not open the page. Open this file in your browser:');
+  g.ui.paths([result.path]);
+}
+
 async function runLoop(g: Guide, id: string, readiness: Readiness): Promise<void> {
-  let described: string | undefined;
+  let described: string | undefined, reviewed: Reviewed | undefined;
   for (;;) {
     const status = await command<RunStatus>(g, ['status', '--run', id], { label: 'Read the run', echo: false });
     if (!status || status.error) { if (status?.error) g.ui.bad(`${status.error}: ${id}`); await retry(g); continue; }
     g.ui.step(`Run ${id.slice(-8)}: ${status.state}`);
-    const expiry = status.pilot ? Date.parse(status.pilot.expiresAt) : undefined;
-    const flags = status.review && reviewFlags(status.review);
-    const facts: RunFacts = { pilot: Boolean(status.pilot), pilotExpired: expiry !== undefined && expiry <= g.now(), acceptedRelease: readiness.fullWorkflowReady, specification: Boolean(status.specification), ...(flags ? { flags } : {}) };
-    const choices = runChoices(status.state, facts), revision = `${status.state} ${status.spec ?? ''}`;
-    describe(g, status, facts, expiry, revision !== described); described = revision;
+    if (status.state !== 'spec-drafted') reviewed = undefined;
+    else {
+      // Keep the summary that the operator saw until the recorded revision changes.
+      if (reviewed && reviewed.specCommit !== status.specCommit) {
+        g.ui.warn('The specification changed after the summary that you saw. Read the new summary before you approve.');
+        reviewed = undefined;
+      }
+      if (!reviewed) {
+        reviewed = await readSummary(g, id);
+        // A revision recorded between the two reads. The operator chooses Try again; the guide never loops by itself.
+        if (reviewed && reviewed.specCommit !== status.specCommit) {
+          g.ui.warn('The specification changed while the guide read it. Choose "Try again" to read the new revision.');
+          reviewed = undefined;
+        }
+      }
+    }
+    // At spec-drafted the expiry comes from the verified pilot record, never from the unverified status field.
+    const limits = reviewed?.summary.limits;
+    const expiry = status.state === 'spec-drafted' ? (limits?.kind === 'pilot' || limits?.kind === 'expired' ? limits.expiresAt : undefined)
+      : status.pilot ? Date.parse(status.pilot.expiresAt) : undefined;
+    const facts: RunFacts = { pilot: Boolean(status.pilot), pilotExpired: expiry !== undefined && expiry <= g.now(), acceptedRelease: readiness.fullWorkflowReady, specification: Boolean(status.specification), ...(reviewed ? { reviewed: true } : {}) };
+    const choices = runChoices(status.state, facts), revision = `${status.state} ${status.spec ?? ''} ${status.specCommit ?? ''}`;
+    describe(g, status, facts, expiry, revision !== described, reviewed); described = revision;
     if (!choices.length) {
       if (ENDED.includes(status.state)) g.ui.say(`This run is ${status.state}${status.reason ? `: ${status.reason}` : ''}. For new work, run: aegean guide`);
       else { g.ui.say('The guide ends at the specification approval. The next steps for this run are:'); for (const line of status.next ?? []) g.ui.say(`  - ${line}`); }
       return;
     }
-    const action = await g.ui.select('What do you want to do?', choices);
+    let action: RunAction = await g.ui.select('What do you want to do?', choices);
+    if (action === 'more') action = await g.ui.select('More choices', moreChoices(facts));
     if (action === 'stop') throw new GuideStop();
     if (action === 'authorise') await authorise(g, id);
+    if (action === 'browser') await openPage(g, id);
     if (action === 'draft' || action === 'record' || action === 'continue') {
       const label = action === 'draft' ? 'The Scout drafts the specification' : action === 'record' ? 'Record the specification' : 'Continue the run';
       const result = await command<Resumed>(g, ['resume', '--run', id], { label });
@@ -383,11 +433,10 @@ async function runLoop(g: Guide, id: string, readiness: Readiness): Promise<void
       catch (error) { g.ui.bad((error as Error).message); }
       g.ui.note(RECORD_EDITS);
     }
-    if (action === 'approve') {
-      if (flags) g.ui.warn(`The draft is not complete: ${flags}. An approval accepts the specification as it is.`);
-      if (flags && await g.ui.select('Do you want to approve the draft as it is?', [{ value: 'no', label: 'No, go back' }, { value: 'yes', label: 'Yes, continue to the approval' }]) === 'no') continue;
+    if (action === 'approve' && reviewed) {
       g.ui.note('Aegean now shows the request and the exact specification change. Read them. Type the confirmation yourself.');
-      if (await command(g, ['approve', '--run', id], 'terminal')) g.ui.good('The specification is approved. The approval names this exact revision.');
+      // The approval refuses a commit other than the one that the operator reviewed.
+      if (await command(g, ['approve', '--run', id, '--expect-commit', reviewed.specCommit], 'terminal')) g.ui.good('The specification is approved. The approval names this exact revision.');
     }
     if (action === 'cancel' && await g.ui.select(`Cancel ${id}? You cannot continue a cancelled run.`, [{ value: 'no', label: 'Keep the run' }, { value: 'yes', label: 'Cancel the run' }]) === 'yes')
       await command(g, ['cancel', '--run', id], { label: 'Cancel the run' });

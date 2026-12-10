@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline/promises';
 import type { Readable, Writable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { digest } from '../domain/digest.js';
+import { markUnsafe } from '../domain/visible-text.js';
 import type { Approver } from '../domain/config.js';
 
 /** Every human decision. The decision record schema reads this list. */
@@ -30,7 +31,8 @@ export async function confirmHumanDecision(
   if (before.id !== expected.id) throw new Error('authenticated account differs from frozen approver');
   const binding = digest(JSON.stringify(artifact));
   const confirmation = `${action} ${run.slice(-8)}`;
-  terminal.output.write(`${summary}\n\nApprover: ${before.login} (account ${before.id})\nArtifact identity: ${binding}\n`);
+  // The display marks unsafe characters in the whole text. The binding covers the artifact, not this display.
+  terminal.output.write(markUnsafe(`${summary}\n\nApprover: ${before.login} (account ${before.id})\nArtifact identity: ${binding}\n`));
   const prompt = createInterface({ input: terminal.input, output: terminal.output });
   try {
     const answer = await prompt.question(`Type "${confirmation}" to ${action}, or anything else to cancel: `, signal ? { signal } : {});

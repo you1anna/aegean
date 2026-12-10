@@ -82,8 +82,16 @@ export function checkFix(name: string): { label: string; command: string[]; term
   return undefined;
 }
 
-export type RunAction = 'authorise' | 'draft' | 'read' | 'edit' | 'record' | 'approve' | 'continue' | 'cancel' | 'stop';
-export interface RunFacts { pilot: boolean; pilotExpired: boolean; acceptedRelease: boolean; specification: boolean; /** The open questions and uncovered needs of the draft, in a few words. */ flags?: string }
+export type RunAction = 'authorise' | 'draft' | 'browser' | 'read' | 'edit' | 'record' | 'approve' | 'more' | 'again' | 'continue' | 'cancel' | 'stop' | 'back';
+export interface RunFacts {
+  pilot: boolean; pilotExpired: boolean; acceptedRelease: boolean; specification: boolean;
+  /** At spec-drafted: the guide verified the recorded revision and shows its summary. */
+  reviewed?: boolean;
+}
+
+// Menu labels and hints are ASCII and name no command: the terminal draws a compact menu only for ASCII rows.
+const STOP: Choice<RunAction> = { value: 'stop', label: 'Stop here', hint: 'the run keeps its state' };
+const CANCEL: Choice<RunAction> = { value: 'cancel', label: 'Cancel this run', hint: 'you cannot continue a cancelled run' };
 
 /**
  * The choices that the guide offers for a run state, most likely first.
@@ -91,26 +99,36 @@ export interface RunFacts { pilot: boolean; pilotExpired: boolean; acceptedRelea
  * States after specification approval have no menu here; the guide prints nextSteps for them.
  */
 export function runChoices(state: State, facts: RunFacts): Choice<RunAction>[] {
-  const stop: Choice<RunAction> = { value: 'stop', label: 'Stop here', hint: 'the run keeps its state' };
-  const cancel: Choice<RunAction> = { value: 'cancel', label: 'Cancel this run', hint: 'aegean cancel' };
   if (ENDED.includes(state)) return [];
-  if (facts.pilotExpired) return [cancel, stop];
+  if (facts.pilotExpired) return [CANCEL, STOP];
   switch (state) {
     case 'requested': return facts.pilot || facts.acceptedRelease
-      ? [{ value: 'draft', label: 'Draft the specification', hint: 'one model call; aegean resume' }, stop, cancel]
-      : [{ value: 'authorise', label: 'Authorise a pilot for this run', hint: 'no model call; aegean authorize-pilot' }, stop, cancel];
-    case 'spec-drafted': return [
-      ...(facts.specification ? [
-        { value: 'read', label: 'Read a specification file here', hint: `start with ${REVIEW_NOTES}` } as const,
-        { value: 'edit', label: 'Open the specification folder in my editor' } as const,
-      ] : []),
-      { value: 'record', label: 'Record my edits to the specification', hint: 'aegean resume' },
-      { value: 'approve', label: 'Approve this specification', hint: `${facts.flags ? `${facts.flags}; ` : ''}you type the confirmation; aegean approve` },
-      stop, cancel,
-    ];
-    case 'paused': return [{ value: 'continue', label: 'The cause is corrected: continue the run', hint: 'aegean resume' }, stop, cancel];
+      ? [{ value: 'draft', label: 'Draft the specification', hint: 'one model call' }, STOP, CANCEL]
+      : [{ value: 'authorise', label: 'Authorise a pilot for this run', hint: 'no model call' }, STOP, CANCEL];
+    case 'spec-drafted': return facts.reviewed
+      ? [
+        { value: 'browser', label: 'Review in the browser', hint: 'a read-only page' },
+        { value: 'approve', label: 'Approve this specification', hint: 'you type the confirmation' },
+        { value: 'more', label: 'More choices', hint: 'read here, edit, record edits, cancel' },
+        STOP,
+      ]
+      : [{ value: 'again', label: 'Try again', hint: 'read the recorded specification' }, { value: 'more', label: 'More choices', hint: 'read here, edit, record edits, cancel' }, STOP];
+    case 'paused': return [{ value: 'continue', label: 'The cause is corrected: continue the run' }, STOP, CANCEL];
     case 'spec-approved': case 'tests-staged': case 'building': case 'verifying': case 'reviewing': case 'repair':
-      return [stop, { value: 'continue', label: 'Continue to the tests and the build', hint: 'model calls; aegean resume' }, cancel];
+      return [{ value: 'continue', label: 'Continue to the tests and the build', hint: 'model calls' }, STOP, CANCEL];
     default: return [];
   }
+}
+
+/** The less frequent choices for a drafted specification. A run of another host has no folder to read or edit. */
+export function moreChoices(facts: RunFacts): Choice<RunAction>[] {
+  return [
+    ...(facts.specification ? [
+      { value: 'read', label: 'Read a specification file here', hint: `start with ${REVIEW_NOTES}` } as const,
+      { value: 'edit', label: 'Open the specification folder in my editor' } as const,
+    ] : []),
+    { value: 'record', label: 'Record my edits to the specification' },
+    CANCEL,
+    { value: 'back', label: 'Go back' },
+  ];
 }

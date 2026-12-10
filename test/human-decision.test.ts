@@ -24,3 +24,13 @@ test('human decision binds exact artifacts and account across readable login ren
   assert.throws(() => assertDecision(decision, 'publish', 'run-12345678', artifact, { ...actor, id: 999 }), /stale/);
   assert.throws(() => assertDecision(decision, 'approve', 'run-12345678', artifact, actor), /stale/);
 });
+test('the confirmation display shows unsafe characters as markers and keeps the binding', async () => {
+  const input = Object.assign(new PassThrough(), { isTTY: true }), output = Object.assign(new PassThrough(), { isTTY: true });
+  let text = ''; output.on('data', chunk => { text += chunk.toString(); if (text.includes('to cancel: ')) setImmediate(() => input.write('approve 12345678\n')); });
+  const artifact = { spec: 'b'.repeat(64) };
+  const summary = 'Request:\nPrint \u001b[2Jok\u202E\nChanges:\n+\tline\u2066x\u2069\r\nWarnings: \u200Freason';
+  const decision = await confirmHumanDecision('approve', 'run-12345678', summary, artifact, actor, async () => actor, undefined, { input, output });
+  assertDecision(decision, 'approve', 'run-12345678', artifact, actor);
+  const shown = text.slice(0, text.indexOf('Approver:'));
+  assert.equal(shown, 'Request:\nPrint ⟨U+001B⟩[2Jok⟨U+202E⟩\nChanges:\n+\tline⟨U+2066⟩x⟨U+2069⟩\nWarnings: ⟨U+200F⟩reason\n\n');
+});

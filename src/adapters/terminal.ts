@@ -101,7 +101,12 @@ function selectionMenu<T extends string>(output: Output, question: string, choic
   const lines = [`? ${title}`, ...items.map(item => ` ${item.prefix}${item.label}${item.hint}`), controls];
   const width = () => rowWidth(output);
   let columns = output.columns, rows = output.rows, drawn = 0;
-  let compact = Boolean(columns && rows && lines.length < rows && lines.every(line => line.length < width() && /^[ -~]*$/.test(line)));
+  // The terminal wraps a long row itself. A row of exactly the terminal width is left out: terminals differ on where
+  // the cursor goes after it, so its row count is not certain.
+  const physical = (line: string) => Math.max(1, Math.ceil(line.length / columns!));
+  const fits = () => Boolean(columns && rows && lines.every(line => /^[ -~]*$/.test(line) && (line.length === 0 || line.length % columns! !== 0))
+    && lines.reduce((sum, line) => sum + physical(line), 0) < rows!);
+  let compact = fits();
   let listed = false;
 
   function clear() {
@@ -127,7 +132,8 @@ function selectionMenu<T extends string>(output: Output, question: string, choic
           return (n === index ? paint(['bold', 'cyan'], '❯' + label) : ' ' + label) + paint('dim', item.hint);
         }), paint('dim', controls)];
         output.write(frame.join('\n') + '\n');
-        drawn = frame.length;
+        // The frame has the same text as lines; the colours add no column.
+        drawn = lines.reduce((sum, line) => sum + physical(line), 0);
       } else {
         if (!listed) {
           output.write(lines.map(line => wrap(line, width())).join('\n') + '\n');
