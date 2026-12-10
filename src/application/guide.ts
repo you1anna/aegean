@@ -10,7 +10,7 @@ import type { ReviewSummary } from '../domain/scout.js';
 import { buildLine, type ReviewModel } from '../domain/review-page.js';
 import { markUnsafe } from '../domain/visible-text.js';
 import type { ReviewPageResult } from './review-page.js';
-import type { State } from '../domain/run.js';
+import { REQUEST_MAX_BYTES, type State } from '../domain/run.js';
 import { recoveryHint } from './cli-arguments.js';
 import { describeIdea } from './guide-idea.js';
 import { ProjectPreviewChanged } from './definition.js';
@@ -146,7 +146,7 @@ async function writeRequest(g: Guide): Promise<string | undefined> {
     g.ui.say(`No editor is set in VISUAL or EDITOR. Write the request in this file: ${path}`);
     if (await g.ui.select('Is the request complete?', [{ value: 'yes', label: 'Yes, the file is saved' }, stop]) === 'stop') throw new GuideStop();
   }
-  const text = (await readBoundedEvidenceFile(path, 60_000)).toString('utf8');
+  const text = (await readBoundedEvidenceFile(path, REQUEST_MAX_BYTES)).toString('utf8');
   if (hasRequestText(text)) return path;
   g.ui.warn(`The request has no text. The file stays at ${path}`);
   return undefined;
@@ -173,7 +173,7 @@ async function savedRequests(g: Guide): Promise<Choice<string>[]> {
     try {
       const info = await lstat(path);
       if (!info.isFile() || !displaySafe(name)) continue;
-      const text = (await readBoundedEvidenceFile(path, 60_000)).toString('utf8');
+      const text = (await readBoundedEvidenceFile(path, REQUEST_MAX_BYTES)).toString('utf8');
       if (!hasRequestText(text)) continue;
       found.push({ path, title: requestTitle(text) ?? name, modified: info.mtimeMs });
     } catch { continue; }
@@ -189,7 +189,7 @@ async function reviewSavedRequest(g: Guide, path: string, project: ProjectCheck)
   let bytes: Buffer, text: string;
   try {
     await privateDirectory(join(g.state, 'requests'));
-    bytes = await readBoundedFile(path, 60_000, { description: 'saved request' });
+    bytes = await readBoundedFile(path, REQUEST_MAX_BYTES, { description: 'saved request' });
     text = decodeRequest(bytes);
     if (!hasRequestText(text)) throw new Error('the request has no text');
     // Keep normal Markdown spacing. A lone CR or another control could hide text on the terminal.

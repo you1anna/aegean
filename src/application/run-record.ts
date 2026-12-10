@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { readBoundedEvidenceFile } from '../adapters/acceptance-evidence.js';
 import { stateRoot } from './runtime.js';
 import { parseReviewNotes, REVIEW_NOTES, type ReviewSummary } from '../domain/scout.js';
-import { RUN_ID } from '../domain/run.js';
+import { RUN_ID, REQUEST_MAX_BYTES } from '../domain/run.js';
 
 const absolute = z.string().max(4096).refine(path => isAbsolute(path) && resolve(path) === path && !/[\0\r\n]/.test(path));
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
@@ -31,7 +31,7 @@ export async function loadLocalRun(dir: string): Promise<LocalRun> {
     const worktree = await lstat(local.worktree);
     if (!worktree.isDirectory() || worktree.isSymbolicLink() || await realpath(local.worktree) !== local.worktree) throw new Error('candidate worktree path changed or contains a symlink');
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-  await readBoundedEvidenceFile(local.sourceRequest, 60_000);
+  await readBoundedEvidenceFile(local.sourceRequest, REQUEST_MAX_BYTES);
   return local;
 }
 

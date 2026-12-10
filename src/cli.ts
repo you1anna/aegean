@@ -25,6 +25,7 @@ import { guide } from './application/guide.js';
 import { reviewSpecification } from './application/review-page.js';
 import { terminalUi, openEditor } from './adapters/terminal.js';
 import { outputMode, renderResult, renderError, errorPayload, toJson, type View } from './application/cli-output.js';
+import { REQUEST_MAX_BYTES } from './domain/run.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const flag = (args: string[], name: string): string | undefined => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
@@ -61,7 +62,7 @@ async function dispatch(args: string[], report: (line: string) => void = line =>
       case 'verifier': result = await verifierCommand(args[1] ?? '',controller.signal,args.includes('--confirm-stopped')); break;
       case 'project': if(args[1] !== 'check') throw new Error('Usage: aegean project check'); { const check = await checkProject(process.cwd(),controller.signal); result = { ...check, agentContext: await agentContext(check.repo, check.project, check.base, controller.signal) }; break; }
       case 'prepare': {
-        const bytes = await readBoundedEvidenceFile(resolve(required('--request')),60_000);
+        const bytes = await readBoundedEvidenceFile(resolve(required('--request')),REQUEST_MAX_BYTES);
         const expected = optional('--expect-digest');
         if (!expected) { result = await prepareRun(process.cwd(),bytes.toString('utf8'),controller.signal); break; }
         result = await prepareRun(process.cwd(),approvedRequest(bytes,expected),controller.signal,{digest:expected,base:required('--expect-base')}); break;

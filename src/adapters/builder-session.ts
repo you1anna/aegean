@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { command, type Result } from './process.js';
 import { docker, removeContainer, removeVolume } from './container-runtime.js';
 import { captureProgram, parseSnapshot, type BuilderSnapshot } from './builder-snapshot.js';
+import { CANDIDATE_HARDENING, CANDIDATE_USER } from './verifier.js';
 import toolchain from '../../toolchain.json' with { type: 'json' };
 
 export interface BuilderResource {
@@ -27,8 +28,7 @@ const seedAndIdle = 'const fs=require("node:fs"),path=require("node:path");if(fs
 export function builderContainerArgs(resource: BuilderResource, role: 'writer' | 'collector'): string[] {
   const writer = role === 'writer';
   return ['run', '--detach', '--name', writer ? resource.writer : resource.collector,
-    '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
-    '--user=65534:65534', '--pids-limit=64', '--memory=512m', '--cpus=1',
+    ...CANDIDATE_HARDENING,
     '--tmpfs=/tmp:rw,noexec,nosuid,size=32m', '--mount', `type=volume,src=${resource.volume},dst=/candidate,volume-nocopy${writer ? '' : ',readonly'}`,
     ...(writer ? ['--mount', `type=bind,src=${resource.seed},dst=/seed,readonly`] : []),
     '--workdir=/candidate', '--entrypoint=node', resource.image, '-e', writer ? seedAndIdle : idle];
@@ -84,7 +84,7 @@ export class BuilderSession {
     this.started = true;
     try {
       await this.checked(['image', 'inspect', this.resource.image]);
-      await this.checked(['volume', 'create', '--driver=local', '--opt=type=tmpfs', '--opt=device=tmpfs', '--opt=o=size=128m,uid=65534,gid=65534,mode=0700', this.resource.volume]);
+      await this.checked(['volume', 'create', '--driver=local', '--opt=type=tmpfs', '--opt=device=tmpfs', `--opt=o=size=128m,uid=${CANDIDATE_USER.uid},gid=${CANDIDATE_USER.gid},mode=0700`, this.resource.volume]);
       await this.checked(builderContainerArgs(this.resource, 'collector'));
       await this.checked(builderContainerArgs(this.resource, 'writer'));
       const deadline = Date.now() + 15_000;

@@ -55,9 +55,13 @@ export async function exportCommit(repo: string, commit: string, target: string,
     await writeFile(path, result.stdout, { mode: mode === '100755' ? 0o755 : 0o644, flag: 'wx' });
   }
 }
+/** The user and group that own and run candidate code in every candidate container and volume. */
+export const CANDIDATE_USER = { uid: 65534, gid: 65534 } as const;
+/** The isolation flags of every candidate container (verifier cases and Builder sessions), in this order. */
+export const CANDIDATE_HARDENING: readonly string[] = ['--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', `--user=${CANDIDATE_USER.uid}:${CANDIDATE_USER.gid}`, '--pids-limit=64', '--memory=512m', '--cpus=1'];
 export function containerArgs(name: string, candidate: string, image: string, args: string[]): string[] {
   if (candidate.includes(',') || !/^[\w./:-]+@sha256:[a-f0-9]{64}$/.test(image)) throw new Error('invalid container input');
-  return ['run', '-i', '--name', name, '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--user=65534:65534', '--pids-limit=64', '--memory=512m', '--cpus=1', `--tmpfs=/tmp:rw,noexec,nosuid,size=${CASE_LIMITS.tmpMegabytes}m`, '--mount', `type=bind,src=${candidate},dst=/candidate,readonly`, '--workdir=/candidate', '--entrypoint', args[0]!, image, ...args.slice(1)];
+  return ['run', '-i', '--name', name, ...CANDIDATE_HARDENING, `--tmpfs=/tmp:rw,noexec,nosuid,size=${CASE_LIMITS.tmpMegabytes}m`, '--mount', `type=bind,src=${candidate},dst=/candidate,readonly`, '--workdir=/candidate', '--entrypoint', args[0]!, image, ...args.slice(1)];
 }
 export async function verify(repo: string, commit: string, project: Project, suite: Suite, signal?: AbortSignal, execute = command, resourceChanged?: (resource: VerifierResource | null) => Promise<void>): Promise<Receipt> {
   assertSupportedImage(project);

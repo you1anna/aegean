@@ -18,7 +18,7 @@ import { baselineText } from './build-checks.js';
 import { acquireRunPermit, quiescentResources, releaseQuiescentPermits } from './ownership.js';
 import { buildSpecArtifact, buildPublicationArtifact, buildRevisionArtifact, persistLocalDecision, frozenProject, validateLocalPublication, type LocalDecisionArtifact } from './decisions.js';
 import { pilotArtifact, persistPilot, executionAuthorization, savedPilot, repeatedPilot, type PilotArtifact } from './pilot.js';
-import { RUN_ID } from '../domain/run.js';
+import { RUN_ID, REQUEST_MAX_BYTES } from '../domain/run.js';
 
 type Action = 'approve' | 'publish' | 'revise' | 'pilot';
 export interface DecisionOptions {
@@ -108,7 +108,7 @@ export function decisionCoordinator(confirm = confirmHumanDecision) {
         await validateLocalPublication(root, dir, local, run);
         return { artifact, run, summary: '', authorized: true };
       }
-      const request = (await readBoundedEvidenceFile(local.sourceRequest, 60_000)).toString('utf8');
+      const request = (await readBoundedEvidenceFile(local.sourceRequest, REQUEST_MAX_BYTES)).toString('utf8');
       // --text: a -diff attribute in the candidate cannot hide a specification document from the approval.
       const patch = action === 'pilot' ? '' : await candidateGitChecked(['diff', ...(action === 'approve' ? ['--text'] : []), local.base, action === 'revise' ? 'HEAD' : action === 'approve' ? run.specCommit! : run.commit!], { cwd: local.worktree, maxBytes: 200_000, signal });
       const tokenPolicy = action === 'pilot' ? (await frozenProject(local,run,{allowMissingWorktree:true})).modelExecution?.budget : undefined;

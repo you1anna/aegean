@@ -27,6 +27,28 @@ Expand the record for the result under review. Older installation and branch not
 <details>
 <summary>Source checks, host observations and trial history</summary>
 
+## 10 December 2026: One owner for shared limits, and parallel test files
+
+A code review of the coordinator looked for duplicate facts, slow checks and scalability risks. It changed no workflow, approval, verifier or containment behaviour.
+
+- The 60,000-byte request limit was written at 14 places in 8 files and in one error text. `REQUEST_MAX_BYTES` in [`run.ts`](../src/domain/run.ts) now owns it.
+- The verifier and the Builder session each wrote the same eight container isolation flags. The Builder volume also repeated the candidate user ID. The [verifier adapter](../src/adapters/verifier.ts) now owns both.
+- [Source checks](../test/single-owner.test.ts) fail if one of these values is copied back. Each check failed when its rule was broken on purpose.
+- [Pin tests](../test/behaviour-pins.test.ts) hold the complete container arguments, the volume creation call and the request size refusals. They passed on the commit before the change and pass unchanged after it.
+- `npm test` now runs four TypeScript test files at a time. On one 10-core development machine, the complete command took 1,001 s with one file at a time and 456 s with four (one measurement each, no other heavy work).
+- Test faults that could appear under parallel load are corrected:
+  - A fixture could be removed while its CLI still ran. A synthetic provider can still outlive a CLI that a test kills on purpose. The test stops the providers whose process IDs it recorded.
+  - The `auth status` and `project check` output tests read the operator's real login state or host settings.
+  - Five test files ran Git with the operator's global configuration, so a signing rule, a hooks path or an excludes file could change their result. An inherited `GIT_INDEX_FILE` could also point their commands at another index.
+
+The review found these risks and did not change them:
+
+- `RUN_ID` accepts more than a grouped UUID, and five modules write their own UUID pattern. A stricter pattern changes the result of `status --run` for identifiers that the ledger accepts.
+- `start --request` reads the whole file before it checks the size, and the specification draft reads the saved request without a size limit.
+- The verifier classifies a stopped case against a fixed 15-second value, separate from the case time limit. The two values agree today.
+- The control ledger is one JSON file on a Git branch. Each change reads and rewrites the whole file, and `aegean status` takes 1.5 to 1.8 s on the primary host. The time grows with the number of runs.
+- The largest modules are `definition.ts`, `guide.ts` and `run-stages.ts` (30 to 33 KB each). They stay whole until a change needs a split.
+
 ## 10 December 2026: Builder input limit (policy 0.8.1)
 
 Before the next pilot, a read-only Codex review checked the stages after specification approval. It used the installed code and synthetic captures of each operator screen.

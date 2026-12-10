@@ -8,6 +8,9 @@ import { verify, cleanupRetained, exportCommit } from '../src/adapters/verifier.
 import { repairFeedback } from '../src/domain/feedback.js';
 import { ProjectSchema, SuiteSchema } from '../src/domain/config.js';
 import toolchain from '../toolchain.json' with { type: 'json' };
+import { isolateGitConfig } from './helpers/git-config.js';
+
+isolateGitConfig();
 
 test('verifier separates candidate rejection/limits, cancellation and infrastructure, and cleans resources', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'aegean-verifier-test-'));

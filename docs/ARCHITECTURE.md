@@ -123,6 +123,7 @@ which owns the ledger record of the run and the effects that the stages share. T
 
 A module imports only from its own layer or an inner layer. Domain code imports neither adapters nor application services.
 Adapters do not import application services. The source has no import cycles. [Architecture tests](../test/architecture.test.ts) guard these rules.
+A fact that several modules use has one owner. For example, [`run.ts`](../src/domain/run.ts) owns the request byte limit, and the [verifier adapter](../src/adapters/verifier.ts) owns the isolation flags and the user of every candidate container. [Source checks](../test/single-owner.test.ts) fail if a copy of these values returns.
 The guide calls the same command dispatch; it has no separate route to an effect.
 There is no general scheduler or background model polling.
 

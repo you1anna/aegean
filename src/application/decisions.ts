@@ -8,7 +8,7 @@ import { treeDigest } from '../adapters/files.js';
 import { identityShape, readBoundedEvidenceFile, releaseIdentity } from '../adapters/acceptance-evidence.js';
 import { DECISION_ACTIONS, assertDecision, type HumanDecision } from '../adapters/human-decision.js';
 import { ApproverSchema, ReviewSchema, SuiteSchema, assertSupportedImage, type Project } from '../domain/config.js';
-import { RUN_ID, assertRunPolicy, type Run } from '../domain/run.js';
+import { RUN_ID, REQUEST_MAX_BYTES, assertRunPolicy, type Run } from '../domain/run.js';
 import { digest } from '../domain/digest.js';
 import { POLICY } from '../domain/workflow-policy.js';
 import { hostConfig } from './runtime.js';
@@ -59,7 +59,7 @@ async function artifactScope(root: string, dir: string, local: LocalRun, run: Ru
   return {
     schemaVersion: 1 as const, run: run.id, host: run.host, repository: run.repository,
     approverId: run.approver.id, projectPolicy: run.projectPolicy,
-    request: digest(await readBoundedEvidenceFile(local.sourceRequest, 60_000)), release: await releaseIdentity(root),
+    request: digest(await readBoundedEvidenceFile(local.sourceRequest, REQUEST_MAX_BYTES)), release: await releaseIdentity(root),
     base: local.base, branch: local.branch, spec: run.spec, specCommit: run.specCommit,
   };
 }
