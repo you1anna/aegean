@@ -114,6 +114,11 @@ export function reviewAdvice(review: ReviewSummary): string | undefined {
   return flags && `The Scout reports ${flags}. Check each reason. If you approve, you accept the specification as it is.`;
 }
 
+/** A draft without review notes: its open questions and uncovered needs are unknown, not absent. */
+export const MISSING_NOTES = `The draft has no ${REVIEW_NOTES}. Its open questions and uncovered needs are unknown.`;
+export const MISSING_NOTES_WARNING: ReviewWarning = { heading: 'The review notes are missing', items: [MISSING_NOTES] };
+export const MISSING_NOTES_ADVICE = 'Read the complete specification before you approve. If you approve, you accept the specification as it is.';
+
 /** Names the fault class and field names only; model text never enters a run record. */
 export function responseFault(error: unknown): string {
   if (error instanceof ZodError) return `fields: ${[...new Set(error.issues.map(issue => String(issue.path[0] ?? 'root')))].sort().join(', ').slice(0, 200)}`;

@@ -156,6 +156,6 @@ try {
   if (controller.signal.aborted) process.exitCode = 130;
 } catch (error) {
   const payload = errorPayload(error, args[0]);
-  console.error(outputMode(args, process.stderr.isTTY === true) === 'text' ? renderError(payload, view(process.stderr)) : JSON.stringify(payload));
+  console.error(outputMode(args, process.stderr.isTTY === true) === 'text' ? renderError(payload, view(process.stderr)) : toJson(payload, 0));
   process.exitCode = controller.signal.aborted ? 130 : 1;
 }

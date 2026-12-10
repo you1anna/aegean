@@ -1,6 +1,6 @@
 import { publicRequirements } from './feedback.js';
 import { ALLOWED_PATHS, parseAllowedPaths } from './allowed-paths.js';
-import { parseReviewNotes, reviewAdvice, reviewWarnings, REVIEW_NOTES, type ReviewWarning } from './scout.js';
+import { MISSING_NOTES_ADVICE, MISSING_NOTES_WARNING, parseReviewNotes, reviewAdvice, reviewWarnings, REVIEW_NOTES, type ReviewWarning } from './scout.js';
 import { SPEC_FILES } from './guide.js';
 import { markUnsafe } from './visible-text.js';
 import type { ExecutionBudget } from './budgets.js';
@@ -12,7 +12,7 @@ import type { ExecutionBudget } from './budgets.js';
 export type ReviewLimits =
   | { kind: 'pilot'; budget: ExecutionBudget; expiresAt: number }
   | { kind: 'policy'; budget: ExecutionBudget }
-  | { kind: 'expired'; expiresAt: number }
+  | { kind: 'expired'; budget: ExecutionBudget; expiresAt: number }
   | { kind: 'unavailable'; reason: string };
 export interface ReviewUsage { calls: number; activeMs: number }
 export interface ReviewFacts {
@@ -21,6 +21,8 @@ export interface ReviewFacts {
   limits: ReviewLimits;
   /** Absent when the usage record cannot be read. */
   usage?: ReviewUsage;
+  /** The names of committed files whose content the command did not keep. */
+  otherFiles?: readonly string[];
   now: number;
 }
 export interface ReviewRequirement { id: string; name: string; statement: string }
@@ -101,16 +103,19 @@ function allowedPathList(text: string | undefined): Pick<ReviewModel, 'allowedPa
 /** The summary of one recorded revision. The documents are the committed files of the change folder, by relative path. */
 export function reviewModel(documents: Readonly<Record<string, string>>, facts: ReviewFacts): ReviewModel {
   const known: readonly string[] = SPEC_FILES;
-  const review = parseReviewNotes(documents[REVIEW_NOTES] ?? '');
-  const advice = reviewAdvice(review);
+  const notes = documents[REVIEW_NOTES];
+  // Without notes the warnings are unknown. The page and the guide must not report a draft without warnings.
+  const review = notes === undefined ? undefined : parseReviewNotes(notes);
+  const warnings = review ? reviewWarnings(review) : [MISSING_NOTES_WARNING];
+  const advice = review ? reviewAdvice(review) : MISSING_NOTES_ADVICE;
   return {
     run: facts.run, specCommit: facts.specCommit, digest: facts.digest, approvalMode: facts.approvalMode,
     ...proposalParts(documents['proposal.md'] ?? ''),
     ...requirementList(documents['specs/contract/spec.md']),
     ...allowedPathList(documents[ALLOWED_PATHS]),
-    warnings: reviewWarnings(review), ...(advice ? { advice } : {}),
+    warnings, ...(advice ? { advice } : {}),
     limits: facts.limits, ...(facts.usage ? { usage: facts.usage } : {}),
-    extraFiles: Object.keys(documents).filter(path => !known.includes(path)).sort(),
+    extraFiles: [...new Set([...Object.keys(documents), ...(facts.otherFiles ?? [])])].filter(path => !known.includes(path)).sort(),
     missingFiles: known.filter(path => !Object.hasOwn(documents, path)),
   };
 }
@@ -121,24 +126,33 @@ const minutes = (ms: number) => Math.floor(ms / 60_000);
 /** The usage and limit lines, as plain text. The page and the guide show the same facts. */
 export function limitLines(model: Pick<ReviewModel, 'limits' | 'usage'>, now: number): string[] {
   const { limits, usage } = model;
-  if (limits.kind === 'unavailable') return [`Limits and expiry: unavailable. ${limits.reason}`];
-  if (limits.kind === 'expired') return [`The pilot authorisation expired at ${utc(limits.expiresAt)}. You can only cancel this run.`];
+  // The usage shows for every kind of limit. An unreadable usage record shows as unknown.
+  const calls = usage ? String(usage.calls) : 'unknown', active = usage ? String(minutes(usage.activeMs)) : 'unknown';
+  if (limits.kind === 'unavailable') return [`Limits and expiry: unavailable. ${limits.reason}`, `Model calls used: ${calls}.`, `Active time used: ${active} minutes.`];
   const { budget } = limits;
   return [
-    limits.kind === 'pilot' ? 'Source: the pilot authorisation of this run.' : 'Source: the policy limits. This run has no pilot authorisation.',
-    `Model calls: ${usage ? usage.calls : 'unknown'} of ${budget.maxModelCalls} used.`,
-    `Active time: ${usage ? minutes(usage.activeMs) : 'unknown'} of ${minutes(budget.activeTimeoutMs)} minutes used.`,
+    limits.kind === 'policy' ? 'Source: the policy limits. This run has no pilot authorisation.' : 'Source: the pilot authorisation of this run.',
+    `Model calls: ${calls} of ${budget.maxModelCalls} used.`,
+    `Active time: ${active} of ${minutes(budget.activeTimeoutMs)} minutes used.`,
     `Code repairs allowed: ${budget.maxRepairs}. Human revisions allowed: ${budget.maxRevisions}.`,
     ...(limits.kind === 'pilot' ? [`The authorisation ends at ${utc(limits.expiresAt)}, in ${Math.max(0, minutes(limits.expiresAt - now))} minutes. You cannot extend it. After that time you can only cancel this run.`] : []),
+    ...(limits.kind === 'expired' ? [`The pilot authorisation expired at ${utc(limits.expiresAt)}. You can only cancel this run.`] : []),
   ];
 }
 
+/** One line that states what will be built: the proposal title, or the first sentence of its outcome when the title says nothing. */
+export function buildLine(model: Pick<ReviewModel, 'title' | 'outcome'>): string {
+  if (!/^(not stated|proposal|change|summary|why)$/i.test(model.title.trim())) return model.title;
+  return model.outcome.text === NOT_STATED ? NOT_STATED : firstSentence(model.outcome.text) || NOT_STATED;
+}
+
 /** What happens after approval. The approval instruction follows the frozen approval mode. */
-export function nextStages(model: Pick<ReviewModel, 'approvalMode' | 'run'>): string[] {
+export function nextStages(model: Pick<ReviewModel, 'approvalMode' | 'run' | 'specCommit'>): string[] {
   return [
     model.approvalMode === 'local'
-      ? `Approve in the terminal: choose Approve in the guide, or run aegean approve --run ${model.run}. Aegean shows the request and the exact change, and you type the confirmation yourself.`
-      : 'This project approves by a comment on the pull request. Continue in the terminal: it gives the exact comment. This page names no command for this mode.',
+      // The commit binds the approval to this page: a later revision is refused before the prompt.
+      ? `Approve in the terminal: choose Approve in the guide, or run aegean approve --run ${model.run} --expect-commit ${model.specCommit}. Aegean shows the request and the exact change, and you type the confirmation yourself.`
+      : 'This project approves the specification by a comment on its pull request, not in the guide. The operations guide gives the procedure. This page names no command for this mode.',
     'Continue the run. The test writer turns the requirements into hidden test cases. It does not see the code.',
     'Aegean runs the hidden cases on the base revision. The build runs only if the base fails at least one protected case.',
     'The Builder changes only the files in the list above. The verifier runs the project checks and the hidden cases, and a reviewer checks the change.',
@@ -161,21 +175,26 @@ function inline(text: string): string {
 
 const cells = (row: string) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim());
 const LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
-const tableStart = (lines: string[], i: number) => lines[i]!.trimStart().startsWith('|') && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1] ?? '');
+// A separator row is complete: each cell holds only dashes and colons. Any other row stays visible as text.
+const SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+const tableStart = (lines: string[], i: number) => lines[i]!.trimStart().startsWith('|') && SEPARATOR.test(lines[i + 1] ?? '');
+const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 
 /**
  * A Markdown subset for drafts: headings, paragraphs, lists, pipe tables, fenced code, inline code and bold.
  * Document headings start at level 3, below the headings of the page.
  */
 export function renderMarkdown(text: string): string {
-  const lines = lf(text).split('\n'), out: string[] = [];
+  // Unsafe characters become markers first, so a line separator cannot split a line for one rule and not another.
+  const lines = markUnsafe(lf(text)).split('\n'), out: string[] = [];
   for (let i = 0; i < lines.length;) {
     const line = lines[i]!;
-    const fence = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    const fence = FENCE.exec(line);
     if (fence) {
       const body: string[] = []; i++;
-      // An unclosed fence runs to the end of the document.
-      while (i < lines.length && !lines[i]!.trimStart().startsWith(fence[1]!)) body.push(lines[i++]!);
+      // A closing fence has the same character, at least the same length and nothing after it. An unclosed fence runs to the end.
+      const close = new RegExp(`^\\s{0,3}${fence[1]![0] === '`' ? '`' : '~'}{${fence[1]!.length},}\\s*$`);
+      while (i < lines.length && !close.test(lines[i]!)) body.push(lines[i++]!);
       i++;
       out.push(`<pre><code>${escapeHtml(body.join('\n'))}</code></pre>`);
       continue;
@@ -201,7 +220,9 @@ export function renderMarkdown(text: string): string {
     }
     if (!line.trim()) { i++; continue; }
     const paragraph: string[] = [];
-    while (i < lines.length && lines[i]!.trim() && !/^(#{1,6}\s|\s{0,3}(`{3,}|~{3,}))/.test(lines[i]!) && !LIST_ITEM.test(lines[i]!) && !tableStart(lines, i)) paragraph.push(lines[i++]!.trim());
+    while (i < lines.length && lines[i]!.trim() && !/^#{1,6}\s/.test(lines[i]!) && !FENCE.test(lines[i]!) && !LIST_ITEM.test(lines[i]!) && !tableStart(lines, i)) paragraph.push(lines[i++]!.trim());
+    // Each pass consumes at least one line: a line that no rule takes becomes a paragraph.
+    if (!paragraph.length) paragraph.push(lines[i++]!.trim());
     out.push(`<p>${inline(paragraph.join(' '))}</p>`);
   }
   return out.join('\n');

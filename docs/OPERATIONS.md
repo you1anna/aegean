@@ -356,6 +356,7 @@ The summary gives:
 - each open question and each `NOT COVERED` need, with the reason that the Scout gave.
 
 Read each reason. A need that the request leaves for a later change is also listed. If you approve, you accept the specification as it is.
+If the draft has no `review-notes.md`, the summary states that its open questions and uncovered needs are unknown. Read the complete specification in that case.
 
 The guide offers four choices:
 
@@ -372,6 +373,8 @@ The page has no script and loads nothing. It cannot change the run. [Read-only r
 
 If a new revision is recorded after you read the summary, the guide shows the new summary before it offers **Approve this specification** again.
 If the guide cannot verify the recorded revision, it shows the reason and offers only **Try again**, **More choices** and **Stop here**.
+This also applies when the page cannot verify the revision.
+A project with `github-comments` approval does not get **Approve this specification** in the guide. That project approves on its pull request.
 
 The guide opens a specification file in your pager (`PAGER`, or `less`). Press `q` to close the file.
 The file list then shows the next file, and it marks each file that you opened.
@@ -387,7 +390,8 @@ To remove a warning, correct the specification, then remove the question or chan
 
 The guide runs the same commands as the sections below. It prints a command before it runs it, except for status reads and the review page.
 It adds no permission and replaces no check. You type each authorisation and approval confirmation yourself.
-After the specification approval, the first choice is **Continue to the tests and the build**. The later stages use the commands in this document.
+After the specification approval, the first choice is **Continue to the tests and the build**. In a later stage, **Stop here** is the first choice.
+The later stages use the commands in this document.
 
 The guide keeps private requests in `~/.local/state/aegean/requests/` and your last pilot limits in `~/.local/state/aegean/pilot-limits.json`.
 Press Ctrl-C to stop the guide. If you already prepared a run, open the guide again to continue it.
@@ -582,7 +586,8 @@ Each recorded revision gets its own file. Without `--open`, the command writes t
 The result also gives the `summary` that the guide shows. If only the page write fails, the result gives the summary and a `writeError` field.
 
 The limits on the page come from the pilot authorisation only if its record matches the run, its decision and the installed release.
-Otherwise the page shows the limits as unavailable.
+Otherwise the page shows the limits as unavailable. The page always shows the model calls and the active time that the run used.
+At a terminal, the command shows its result as text. To get the JSON result, add `--json` or send the output to a pipe.
 
 If a model answer does not have the required format, the run pauses and the call stays charged.
 The pause reason names the fault and the fields, for example `invalid response (fields: coverage)`. It never contains model text.
@@ -596,7 +601,8 @@ aegean approve --run ID
 aegean resume --run ID
 ```
 
-To make sure that the approval covers the revision that you reviewed, add `--expect-commit` with the full commit from the review page or `aegean status --run ID`.
+To make sure that the approval covers the revision that you reviewed, add `--expect-commit` with the full commit. The review page shows the complete command.
+`aegean status --run ID` also gives the commit in the `specCommit` field.
 The approval then refuses another revision before the prompt and again before it records the decision. The guide adds this option for you.
 
 The terminal decision binds the exact specification and configured human identity.

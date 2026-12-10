@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reviewModel, reviewPage, renderMarkdown, limitLines, nextStages, REVIEW_PAGE_POLICY, type ReviewFacts } from '../src/domain/review-page.js';
+import { spawnSync } from 'node:child_process';
+import { buildLine, reviewModel, reviewPage, renderMarkdown, limitLines, nextStages, REVIEW_PAGE_POLICY, type ReviewFacts } from '../src/domain/review-page.js';
 import { markUnsafe, UNSAFE_CHARACTER } from '../src/domain/visible-text.js';
 import { parseReviewNotes, reviewAdvice, reviewWarnings, reviewNotes, type Draft } from '../src/domain/scout.js';
 import { defaultBudget } from '../src/domain/budgets.js';
@@ -123,16 +124,26 @@ test('limits come from the verified source; unavailable and expired records say 
     'The authorisation ends at 2026-01-01 10:30 UTC, in 30 minutes. You cannot extend it. After that time you can only cancel this run.',
   ]);
   assert.match(limitLines({ limits: { kind: 'policy', budget: defaultBudget } }, facts.now).join('\n'), /Source: the policy limits\. This run has no pilot authorisation\.\nModel calls: unknown of \d+ used\.\nActive time: unknown of/);
-  assert.deepEqual(limitLines({ limits: { kind: 'unavailable', reason: 'The pilot record cannot be verified.' } }, facts.now), ['Limits and expiry: unavailable. The pilot record cannot be verified.']);
-  assert.deepEqual(limitLines({ limits: { kind: 'expired', expiresAt: facts.now - 60_000 } }, facts.now), ['The pilot authorisation expired at 2026-01-01 09:59 UTC. You can only cancel this run.']);
+  // The usage shows for every kind of limit; an unreadable usage record shows as unknown.
+  assert.deepEqual(limitLines({ limits: { kind: 'unavailable', reason: 'The pilot record cannot be verified.' }, usage: facts.usage! }, facts.now),
+    ['Limits and expiry: unavailable. The pilot record cannot be verified.', 'Model calls used: 1.', 'Active time used: 2 minutes.']);
+  assert.deepEqual(limitLines({ limits: { kind: 'unavailable', reason: 'x' } }, facts.now).slice(1), ['Model calls used: unknown.', 'Active time used: unknown minutes.']);
+  // A verified expired pilot keeps its budget and its expiry.
+  assert.deepEqual(limitLines({ limits: { ...pilot, kind: 'expired', expiresAt: facts.now - 60_000 }, usage: facts.usage! }, facts.now), [
+    'Source: the pilot authorisation of this run.', 'Model calls: 1 of 6 used.', `Active time: 2 of ${defaultBudget.activeTimeoutMs / 60_000} minutes used.`,
+    `Code repairs allowed: ${defaultBudget.maxRepairs}. Human revisions allowed: ${defaultBudget.maxRevisions}.`,
+    'The pilot authorisation expired at 2026-01-01 09:59 UTC. You can only cancel this run.',
+  ]);
 });
 
 test('the approval instruction follows the approval mode; comment mode names no command', () => {
-  const local = nextStages({ approvalMode: 'local', run });
-  assert.match(local[0]!, new RegExp(`aegean approve --run ${run}\\. Aegean shows the request and the exact change, and you type the confirmation yourself\\.`));
+  const specCommit = 'c'.repeat(40);
+  // The full commit binds a command copied from this page to this revision.
+  const local = nextStages({ approvalMode: 'local', run, specCommit });
+  assert.match(local[0]!, new RegExp(`aegean approve --run ${run} --expect-commit ${specCommit}\\. Aegean shows the request and the exact change, and you type the confirmation yourself\\.`));
   assert.match(local.join('\n'), /The build runs only if the base fails at least one protected case\./);
-  const comments = nextStages({ approvalMode: 'github-comments', run });
-  assert.match(comments[0]!, /approves by a comment on the pull request\. Continue in the terminal: it gives the exact comment\./);
+  const comments = nextStages({ approvalMode: 'github-comments', run, specCommit });
+  assert.match(comments[0]!, /approves the specification by a comment on its pull request, not in the guide\. The operations guide gives the procedure\./);
   const html = reviewPage(reviewModel(documents(), { ...facts, approvalMode: 'github-comments' }), documents(), facts.now);
   assert.doesNotMatch(html, /aegean approve|aegean resume/);
 });
@@ -158,4 +169,43 @@ test('review notes with CRLF line ends give the same summary as LF; the shared w
   assert.deepEqual(reviewWarnings(review).map(group => group.items.length), [1, 1]);
   assert.deepEqual(reviewWarnings({ ...review, openQuestions: [] }).map(group => group.heading), ['Request needs that the draft does not cover']);
   assert.equal(reviewAdvice({ ...review, openQuestions: [], notCovered: [] }), undefined);
+});
+
+test('the renderer ends on a line separator in a heading, and each rule consumes input', () => {
+  // A child process with a time limit: a renderer that does not end fails this test instead of the test run.
+  const module = new URL('../src/domain/review-page.js', import.meta.url).href;
+  const text = '# a b\n## c d\n###### e \n####### seven\nplain text\n';
+  const script = `const m = await import(${JSON.stringify(module)}); process.stdout.write(m.renderMarkdown(${JSON.stringify(text)}) + String.fromCharCode(10) + m.reviewPage(m.reviewModel({ 'proposal.md': ${JSON.stringify(text)} }, ${JSON.stringify({ ...facts, limits: { kind: 'policy', budget: defaultBudget } })}), {}, 0).length);`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { timeout: 20_000, encoding: 'utf8' });
+  assert.equal(result.signal, null, 'the renderer did not end'); assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /<h3>a⟨U\+2028⟩b<\/h3>/); assert.match(result.stdout, /<h4>c⟨U\+2029⟩d<\/h4>/);
+  assert.match(result.stdout, /<p>####### seven plain⟨U\+2028⟩text<\/p>/);
+});
+
+test('malformed tables and fences stay visible; only a complete separator or closing fence is markup', () => {
+  const table = renderMarkdown('| a | b |\n| --- | --- | hidden text\n| 1 | 2 |\n');
+  assert.match(table, /hidden text/); assert.doesNotMatch(table, /<table>/);
+  assert.match(renderMarkdown('| a | b |\n|:---|---:|\n| 1 | 2 |\n'), /<table><thead><tr><th>a<\/th><th>b<\/th><\/tr><\/thead><tbody><tr><td>1<\/td><td>2<\/td><\/tr><\/tbody><\/table>/);
+  const fence = renderMarkdown('````\ncode\n``` trailing prose\n```\nstill code\n````\nafter\n');
+  assert.match(fence, /<pre><code>code\n``` trailing prose\n```\nstill code<\/code><\/pre>\n<p>after<\/p>/);
+  assert.match(renderMarkdown('~~~\nx\n```\n~~~\n'), /<pre><code>x\n```<\/code><\/pre>/);
+  // A fence line with prose after it does not close the block, so the prose stays in the code. A longer fence closes it.
+  assert.match(renderMarkdown('```\ncode\n``` trailing prose\nmore\n````\nafter\n'), /<pre><code>code\n``` trailing prose\nmore<\/code><\/pre>\n<p>after<\/p>/);
+});
+
+test('missing review notes make the warnings unknown, never absent', () => {
+  const { 'review-notes.md': _, ...rest } = documents();
+  const model = reviewModel(rest, facts);
+  assert.deepEqual(model.warnings, [{ heading: 'The review notes are missing', items: ['The draft has no review-notes.md. Its open questions and uncovered needs are unknown.'] }]);
+  assert.equal(model.advice, 'Read the complete specification before you approve. If you approve, you accept the specification as it is.');
+  const html = reviewPage(model, rest, facts.now);
+  assert.match(html, /<section class="warn"><h2>Check before you approve<\/h2>/); assert.doesNotMatch(html, /reports no open questions/);
+  // The page names the full commit in the approval command.
+  assert.ok(html.includes(`--expect-commit ${facts.specCommit}`));
+});
+
+test('the line of what will be built falls back to the outcome when the title says nothing', () => {
+  assert.equal(buildLine({ title: 'Print ok', outcome: { text: 'x' } }), 'Print ok');
+  for (const title of ['not stated', 'Proposal', 'change']) assert.equal(buildLine({ title, outcome: { text: 'The CLI prints ok. Then it ends.' } }), 'The CLI prints ok.');
+  assert.equal(buildLine({ title: 'not stated', outcome: { text: 'not stated' } }), 'not stated');
 });

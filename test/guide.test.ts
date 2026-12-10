@@ -27,9 +27,9 @@ const values = (choices: Choice<string>[]) => choices.map(choice => choice.value
 const commit = 'c'.repeat(40);
 const OPEN_NOTES = '# Review notes\n\n## Open questions\n\n- Which format? Recommendation: text.\n\n## Request coverage\n\n- Queue: NOT COVERED, because the request leaves it for later.\n';
 /** A review-page result that the real domain model builds from synthetic committed documents. */
-function reviewResult(options: { specCommit?: string; notes?: string; limits?: ReviewLimits; opened?: boolean; writeError?: string; approvalMode?: 'local' | 'github-comments' } = {}) {
+function reviewResult(options: { specCommit?: string; notes?: string; proposal?: string; limits?: ReviewLimits; opened?: boolean; writeError?: string; approvalMode?: 'local' | 'github-comments' } = {}) {
   const specCommit = options.specCommit ?? commit;
-  const documents = { 'proposal.md': '# Print ok\n\n## Outcome\n\nThe tool prints ok.', 'specs/contract/spec.md': '### Requirement: Output\n\nThe CLI SHALL print ok.\n', 'allowed-paths.txt': 'app.cjs\n', 'review-notes.md': options.notes ?? OPEN_NOTES };
+  const documents = { 'proposal.md': options.proposal ?? '# Print ok\n\n## Outcome\n\nThe tool prints ok.', 'specs/contract/spec.md': '### Requirement: Output\n\nThe CLI SHALL print ok.\n', 'allowed-paths.txt': 'app.cjs\n', 'review-notes.md': options.notes ?? OPEN_NOTES };
   const summary = reviewModel(documents, { run: id, specCommit, digest: 'a'.repeat(64), approvalMode: options.approvalMode ?? 'local', limits: options.limits ?? { kind: 'policy', budget: defaultBudget }, now: 1_000_000 });
   return { ...(options.writeError ? { writeError: options.writeError } : { path: `/cache/review/${id}-${specCommit.slice(0, 12)}.html` }), digest: 'a'.repeat(64), specCommit, opened: options.opened ?? false, summary };
 }
@@ -71,20 +71,22 @@ test('each live run state offers only its commands; later states and ended runs 
   assert.deepEqual(values(runChoices('requested', facts)), ['authorise', 'stop', 'cancel']);
   assert.deepEqual(values(runChoices('requested', { ...facts, pilot: true })), ['draft', 'stop', 'cancel']);
   assert.deepEqual(values(runChoices('requested', { ...facts, acceptedRelease: true })), ['draft', 'stop', 'cancel']);
-  // A verified summary gives four choices. Without one there is no approval.
-  assert.deepEqual(values(runChoices('spec-drafted', { ...facts, reviewed: true })), ['browser', 'approve', 'more', 'stop']);
+  // A verified summary gives four choices. Without one there is no approval. Comment approval happens on the pull request.
+  assert.deepEqual(values(runChoices('spec-drafted', { ...facts, reviewed: 'local' })), ['browser', 'approve', 'more', 'stop']);
+  assert.deepEqual(values(runChoices('spec-drafted', { ...facts, reviewed: 'github-comments' })), ['browser', 'more', 'stop']);
   assert.deepEqual(values(runChoices('spec-drafted', facts)), ['again', 'more', 'stop']);
   assert.deepEqual(values(moreChoices(facts)), ['read', 'edit', 'record', 'cancel', 'back']);
   // A run of another host has no local folder to read or edit.
   assert.deepEqual(values(moreChoices({ ...facts, specification: false })), ['record', 'cancel', 'back']);
   assert.deepEqual(values(runChoices('paused', facts)), ['continue', 'stop', 'cancel']);
-  // After approval, continue is the first and default choice. The resume command keeps each gate.
-  for (const state of ['spec-approved', 'tests-staged', 'building', 'verifying', 'reviewing', 'repair'] as const) assert.deepEqual(values(runChoices(state, facts)), ['continue', 'stop', 'cancel']);
+  // Just after approval, continue is the first and default choice. In a later stage Enter stops; the resume command keeps each gate.
+  assert.deepEqual(values(runChoices('spec-approved', facts)), ['continue', 'stop', 'cancel']);
+  for (const state of ['tests-staged', 'building', 'verifying', 'reviewing', 'repair'] as const) assert.deepEqual(values(runChoices(state, facts)), ['stop', 'continue', 'cancel']);
   for (const state of ['human-merge-review', 'merged', 'archived', 'cancelled', 'escalated'] as const) assert.deepEqual(runChoices(state, facts), []);
   // An expired authorisation cannot be replaced; no choice may lead to a command that fails.
-  for (const state of ['requested', 'spec-drafted', 'paused', 'building'] as State[]) assert.deepEqual(values(runChoices(state, { ...facts, pilot: true, pilotExpired: true, reviewed: true })), ['cancel', 'stop']);
+  for (const state of ['requested', 'spec-drafted', 'paused', 'building'] as State[]) assert.deepEqual(values(runChoices(state, { ...facts, pilot: true, pilotExpired: true, reviewed: 'local' })), ['cancel', 'stop']);
   // Each label and hint is ASCII and names no command, so the terminal can draw a compact menu.
-  for (const state of ['requested', 'spec-drafted', 'paused', 'spec-approved'] as State[]) for (const variant of [facts, { ...facts, reviewed: true }, { ...facts, pilot: true }])
+  for (const state of ['requested', 'spec-drafted', 'paused', 'spec-approved'] as State[]) for (const variant of [facts, { ...facts, reviewed: 'local' as const }, { ...facts, reviewed: 'github-comments' as const }, { ...facts, pilot: true }])
     for (const choice of [...runChoices(state, variant), ...moreChoices(variant)]) { const text = `${choice.label} ${choice.hint ?? ''}`; assert.match(text, /^[ -~]*$/, text); assert.doesNotMatch(text, /aegean /, text); }
   assert.deepEqual(checkFix('claude-subscription')?.command, ['auth', 'login', 'claude']); assert.equal(checkFix('verifier-vm')?.terminal, false);
   assert.deepEqual(checkFix('pilot-prerequisites')?.command, ['qualify']); assert.equal(checkFix('pilot-prerequisites')?.terminal, false);
@@ -183,10 +185,10 @@ test('failed host checks offer only the commands that correct them; no configura
 });
 
 test('cancellation needs a second answer, and an expired pilot offers no resume', async () => {
-  const expired = { id, state: 'spec-drafted', specCommit: commit, pilot: { expiresAt: new Date(500).toISOString() }, specification: '/state/spec/', next: ['The pilot authorisation expired. It cannot be replaced.'] };
+  const expired = { id, state: 'spec-drafted', spec: 'a'.repeat(64), specCommit: commit, pilot: { expiresAt: new Date(500).toISOString() }, specification: '/state/spec/', next: ['The pilot authorisation expired. It cannot be replaced.'] };
   const h = await harness([id, choices => { assert.deepEqual(values(choices), ['cancel', 'stop']); return 'cancel'; }, 'no', 'stop'],
     args => args[0] === 'doctor' ? readiness() : args.length === 1 ? { runs: [{ id, host, state: 'spec-drafted' }] } : args[0] === 'status' ? expired
-      : args[0] === 'review-page' ? reviewResult({ limits: { kind: 'expired', expiresAt: 500 } }) : new Error('unexpected'), { now: 1000 });
+      : args[0] === 'review-page' ? reviewResult({ limits: { kind: 'expired', budget: defaultBudget, expiresAt: 500 } }) : new Error('unexpected'), { now: 1000 });
   try {
     assert.ok(!h.commands().some(command => /^(cancel|resume|approve|authorize-pilot)/.test(command)), h.commands().join('; '));
     assert.match(h.text(), /expired\. It cannot be replaced/); assert.ok(!h.text().includes('The pilot authorisation ends in'));
@@ -195,7 +197,7 @@ test('cancellation needs a second answer, and an expired pilot offers no resume'
 
 test('the specification review warns before the authorisation ends and keeps each file open until the operator closes it', async () => {
   const folder = await realpath(await mkdtemp(join(tmpdir(), 'aegean-spec-')));
-  await writeFile(join(folder, 'review-notes.md'), '# Review notes\n'); await writeFile(join(folder, 'proposal.md'), 'Synthetic proposal\n');
+  await writeFile(join(folder, 'review-notes.md'), '# Review notes\n'); await writeFile(join(folder, 'proposal.md'), 'Synthetic \u202Eproposal\u001b[2J\n');
   const expiresAt = 1000 + 9 * 60_000 + 59_000;
   const drafted = { id, state: 'spec-drafted', spec: 'a'.repeat(64), specCommit: commit, pilot: { expiresAt: new Date(expiresAt).toISOString() }, specification: folder, next: [] };
   const files: (string | undefined)[] = [];
@@ -205,7 +207,9 @@ test('the specification review warns before the authorisation ends and keeps eac
       : args[0] === 'review-page' ? reviewResult({ notes: '# Review notes\n\n## Open questions\n\nNone reported.\n', limits: { kind: 'pilot', budget: defaultBudget, expiresAt } }) : new Error('unexpected'), { now: 1000 });
   try {
     assert.match(h.text(), /The pilot authorisation ends in 9 minutes, at \d\d:\d\d\. You cannot extend it\. After that time you can only cancel this run\./);
-    assert.deepEqual(h.lines.filter(line => line.startsWith('PAGE ')), ['PAGE review-notes.md', 'PAGE proposal.md']); assert.ok(h.lines.includes('Synthetic proposal\n'));
+    assert.deepEqual(h.lines.filter(line => line.startsWith('PAGE ')), ['PAGE review-notes.md', 'PAGE proposal.md']);
+    // A control or direction character reaches the pager only as a marker.
+    assert.ok(h.lines.includes('Synthetic \u27E8U+202E\u27E9proposal\u27E8U+001B\u27E9[2J\n'), h.lines.join('|'));
     assert.match(h.text(), /FAILED Cannot read design\.md/);
     // The allowed paths are part of the approval, so the guide offers them with the requirements.
     assert.match(files[0]!, /specs\/contract\/spec\.md allowed-paths\.txt design\.md/);
@@ -246,7 +250,7 @@ test('an interrupted command stops the guide with the interruption result', asyn
     if (args[0] === 'doctor') return readiness({ fullWorkflowReady: true });
     if (args[0] === 'resume') { controller.abort(); return new Error('interrupted before external effect'); }
     if (args[0] === 'review-page') return reviewResult();
-    return args.length === 1 ? { runs: [{ id, host, state: 'spec-drafted' }] } : { id, state: 'spec-drafted', specCommit: commit, next: [] };
+    return args.length === 1 ? { runs: [{ id, host, state: 'spec-drafted' }] } : { id, state: 'spec-drafted', spec: 'a'.repeat(64), specCommit: commit, next: [] };
   }, { signal: controller.signal });
   try { assert.deepEqual(h.outcome, { run: id, interrupted: true }); assert.equal(h.commands().at(-1), `resume --run ${id}`); assert.match(h.text(), /keeps its state/); }
   finally { await h.cleanup(); }
@@ -1009,4 +1013,56 @@ test('Ctrl-C while the page is written stops the guide; a run keeps its state', 
   }, () => ({ specCommit: commit })), { signal: controller.signal });
   try { assert.deepEqual(h.outcome, { run: id, interrupted: true }); assert.ok(!h.lines.some(line => line.startsWith('PATH '))); }
   finally { await h.cleanup(); }
+});
+
+test('a failed verification in the browser removes Approve until the guide verifies the revision again', async () => {
+  const offered: string[][] = []; let reads = 0;
+  const pick = (value: string) => (choices: Choice<string>[]) => { offered.push(values(choices)); return value; };
+  const h = await harness([id, pick('browser'), pick('again'), pick('stop')], draftedRun(args => {
+    if (args[0] !== 'review-page') return new Error('unexpected');
+    // The first summary verifies. The page and the next summary cannot verify the revision; the third read can.
+    reads++;
+    return reads === 1 || reads === 4 ? reviewResult() : new Error('the committed specification differs from the recorded revision; no page was written');
+  }, () => ({ specCommit: commit })));
+  try {
+    assert.deepEqual(offered, [['browser', 'approve', 'more', 'stop'], ['again', 'more', 'stop'], ['browser', 'approve', 'more', 'stop']]);
+    assert.match(h.text(), /The guide could not confirm the revision that you saw\./);
+    assert.ok(!h.commands().some(command => command.startsWith('approve')));
+  } finally { await h.cleanup(); }
+});
+
+test('the first verified summary after a failure shows each reason before Approve', async () => {
+  let reads = 0; const before: string[] = [];
+  const h = await harness([id, 'again', (choices, lines) => { before.push(lines.join('\n')); assert.deepEqual(values(choices), ['browser', 'approve', 'more', 'stop']); return 'stop'; }],
+    draftedRun(args => args[0] !== 'review-page' ? new Error('unexpected') : ++reads === 1 ? new Error('cannot read committed specification') : reviewResult(), () => ({ specCommit: commit })));
+  try {
+    for (const text of ['1 requirement for the test writer. The Builder may change 1 path.', 'Open questions that you must answer:', 'Which format? Recommendation: text.', 'Queue: NOT COVERED, because the request leaves it for later.'])
+      assert.ok(before[0]!.includes(text), text);
+  } finally { await h.cleanup(); }
+});
+
+test('a project with comment approval gets no terminal approval and is told where it approves', async () => {
+  let offered: string[] = [];
+  const h = await harness([id, choices => { offered = values(choices); return 'stop'; }],
+    draftedRun(args => args[0] === 'review-page' ? reviewResult({ approvalMode: 'github-comments' }) : new Error('unexpected'), () => ({ specCommit: commit })));
+  try {
+    assert.deepEqual(offered, ['browser', 'more', 'stop']);
+    assert.match(h.text(), /This project approves the specification by a comment on its pull request, not in the guide\./);
+  } finally { await h.cleanup(); }
+});
+
+test('a proposal without a useful title states what will be built from its first sentence', async () => {
+  const h = await harness([id, 'stop'], draftedRun(args => args[0] === 'review-page' ? reviewResult({ proposal: 'The CLI prints a short report. It has no options.\n' }) : new Error('unexpected'), () => ({ specCommit: commit })));
+  try { assert.match(h.text(), /What will be built: The CLI prints a short report\./); } finally { await h.cleanup(); }
+});
+
+test('a changed specification digest with the same commit removes the summary and Approve', async () => {
+  const offered: string[][] = []; let reads = 0;
+  const pick = (value: string) => (choices: Choice<string>[]) => { offered.push(values(choices)); return value; };
+  const h = await harness([id, pick('more'), 'back', pick('stop')], draftedRun(args => args[0] === 'review-page' ? reviewResult() : new Error('unexpected'),
+    () => ({ specCommit: commit, spec: ++reads === 1 ? 'a'.repeat(64) : 'b'.repeat(64) })));
+  try {
+    assert.deepEqual(offered, [['browser', 'approve', 'more', 'stop'], ['again', 'more', 'stop']]);
+    assert.match(h.text(), /The specification changed after the summary that you saw\./);
+  } finally { await h.cleanup(); }
 });

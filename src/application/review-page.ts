@@ -5,6 +5,7 @@ import { openReviewFile, writeReviewFile } from '../adapters/review-file.js';
 import { reviewModel, reviewPage, type ReviewLimits, type ReviewModel } from '../domain/review-page.js';
 import { RUN_ID, assertRunPolicy } from '../domain/run.js';
 import { defaultBudget } from '../domain/budgets.js';
+import { SPEC_FILES } from '../domain/guide.js';
 import { hostConfig, stateRoot } from './runtime.js';
 import { loadLocalRun } from './run-record.js';
 import { frozenProject } from './decisions.js';
@@ -37,14 +38,16 @@ export async function reviewSpecification(root: string, id: string, openPage: bo
   const dir = join(stateRoot(), 'runs', id), local = await loadLocalRun(dir);
   const project = await frozenProject(local, run);
   signal.throwIfAborted();
-  const committed = await committedSpecFiles(local.worktree, run.specCommit, `openspec/changes/${id}`, signal);
+  // Only the six documents stay in memory. An other file shows by its name.
+  const known: readonly string[] = SPEC_FILES;
+  const committed = await committedSpecFiles(local.worktree, run.specCommit, `openspec/changes/${id}`, signal, name => known.includes(name));
   if (committed.digest !== run.spec) throw new Error('the committed specification differs from the recorded revision; no page was written');
   const pilot = await pilotView(root, dir, local, run, edges.now());
   const limits: ReviewLimits = pilot.kind === 'none' ? { kind: 'policy', budget: defaultBudget }
     : pilot.kind === 'valid' ? { kind: 'pilot', budget: pilot.budget, expiresAt: pilot.expiresAt } : pilot;
   const usage = await budgetStatus(dir).then(value => ({ calls: value.calls, activeMs: value.activeMs }), () => undefined);
   const now = edges.now();
-  const summary = reviewModel(committed.files, { run: id, specCommit: run.specCommit, digest: run.spec, approvalMode: project.approvalMode, limits, ...(usage ? { usage } : {}), now });
+  const summary = reviewModel(committed.files, { run: id, specCommit: run.specCommit, digest: run.spec, approvalMode: project.approvalMode, limits, ...(usage ? { usage } : {}), otherFiles: committed.names, now });
   const html = reviewPage(summary, committed.files, now);
   signal.throwIfAborted();
   const base = { digest: run.spec, specCommit: run.specCommit, summary };

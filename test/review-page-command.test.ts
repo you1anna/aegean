@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fixture } from './helpers/coordinator.js';
 import { openReviewFile, reviewFolder, writeReviewFile } from '../src/adapters/review-file.js';
 import { reviewSpecification } from '../src/application/review-page.js';
+import { committedSpecDigest, committedSpecFiles } from '../src/adapters/spec-artifact.js';
 import { toJson } from '../src/application/cli-output.js';
 import { UNSAFE_CHARACTER } from '../src/domain/visible-text.js';
 
@@ -114,10 +115,18 @@ test('the page folder is private and outside protected trees; an opener failure 
     assert.equal(reviewFolder(f.home, 'darwin'), join(f.home, 'Library/Caches/aegean/review'));
     await mkdir(join(f.home, '.cache'), { recursive: true });
     await assert.rejects(writeReviewFile('page.html', 'x', [f.home], folder), /outside the project/);
+    // A folder below a protected tree is refused before Aegean creates any folder in that tree.
+    const before = await listing(f.repo);
+    await assert.rejects(writeReviewFile('page.html', 'x', [f.repo], join(f.repo, 'cache/aegean/review')), /outside the project/);
+    assert.equal(await listing(f.repo), before, 'the refused write created nothing in the project');
     await assert.rejects(writeReviewFile('../page.html', 'x', [], folder), /invalid review page name/);
     const path = await writeReviewFile('page.html', '<p>x</p>', [f.repo, f.state], folder);
     assert.equal(await readFile(path, 'utf8'), '<p>x</p>');
     assert.deepEqual((await readdir(folder)).filter(name => name.endsWith('.tmp')), [], 'no temporary file stays');
+    // A failed rename also removes the temporary file: here the final name is a folder.
+    await mkdir(join(folder, 'taken.html', 'inner'), { recursive: true });
+    await assert.rejects(writeReviewFile('taken.html', '<p>private</p>', [f.repo], folder));
+    assert.deepEqual((await readdir(folder)).filter(name => name.endsWith('.tmp')), [], 'no temporary file stays after a failed rename');
     assert.equal(await openReviewFile(path, 'linux'), false);
     assert.equal(await openReviewFile(join(f.dir, 'missing.html')), false);
   } finally { await f.cleanup(); }
@@ -129,4 +138,17 @@ test('CLI JSON escapes the unsafe characters that JSON.stringify leaves raw, and
   assert.equal(UNSAFE_CHARACTER.test(text.replace(/\n/g, '')), false);
   assert.deepEqual(JSON.parse(text), value);
   assert.equal(toJson({ plain: 'café “ok”' }), JSON.stringify({ plain: 'café “ok”' }, null, 2));
+});
+
+test('the committed read keeps only the documents that the caller selects; the digest path keeps none', async () => {
+  const f = await fixture({ approvalMode: 'local' });
+  try {
+    ok(await f.start()); const run = await f.current(); const local = await f.local();
+    const path = `openspec/changes/${run.id}`;
+    const all = await committedSpecFiles(local.worktree, run.specCommit!, path);
+    assert.deepEqual(Object.keys(all.files), []); assert.ok(all.names.includes('proposal.md')); assert.equal(all.digest, run.spec);
+    assert.equal(await committedSpecDigest(local.worktree, run.specCommit!, path), run.spec);
+    const some = await committedSpecFiles(local.worktree, run.specCommit!, path, undefined, name => name === 'proposal.md');
+    assert.deepEqual(Object.keys(some.files), ['proposal.md']); assert.equal(some.digest, run.spec);
+  } finally { await f.cleanup(); }
 });

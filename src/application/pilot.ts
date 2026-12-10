@@ -44,7 +44,7 @@ async function assertPilotScope(root: string, dir: string, local: LocalRun, run:
   assertDecision(saved.decision, 'pilot', run.id, actual, run.approver);
   if (digest(JSON.stringify(actual)) !== digest(JSON.stringify(saved.artifact)) || saved.decision.decidedAt >= actual.expiresAt) throw new Error('pilot authorization scope changed');
 }
-export type PilotView = { kind: 'none' } | { kind: 'valid'; budget: ExecutionBudget; expiresAt: number } | { kind: 'expired'; expiresAt: number } | { kind: 'unavailable'; reason: string };
+export type PilotView = { kind: 'none' } | { kind: 'valid'; budget: ExecutionBudget; expiresAt: number } | { kind: 'expired'; budget: ExecutionBudget; expiresAt: number } | { kind: 'unavailable'; reason: string };
 /**
  * The pilot record for a review, with the same checks as executionAuthorization and no effect.
  * An unreadable, invalid or foreign record is unavailable; it never gives limits or an expiry.
@@ -56,7 +56,7 @@ export async function pilotView(root: string, dir: string, local: LocalRun, run:
   if (!saved) return { kind: 'none' };
   try { await assertPilotScope(root, dir, local, run, saved); }
   catch { return { kind: 'unavailable', reason: 'The pilot record does not match this run, its decision or this release.' }; }
-  return saved.artifact.expiresAt <= now ? { kind: 'expired', expiresAt: saved.artifact.expiresAt } : { kind: 'valid', budget: saved.artifact.budget, expiresAt: saved.artifact.expiresAt };
+  return { kind: saved.artifact.expiresAt <= now ? 'expired' : 'valid', budget: saved.artifact.budget, expiresAt: saved.artifact.expiresAt };
 }
 export async function executionAuthorization(root: string, dir: string, local: LocalRun, run: Run, ordinaryReady: boolean) {
   const saved = await savedPilot(dir);

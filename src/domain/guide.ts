@@ -85,8 +85,8 @@ export function checkFix(name: string): { label: string; command: string[]; term
 export type RunAction = 'authorise' | 'draft' | 'browser' | 'read' | 'edit' | 'record' | 'approve' | 'more' | 'again' | 'continue' | 'cancel' | 'stop' | 'back';
 export interface RunFacts {
   pilot: boolean; pilotExpired: boolean; acceptedRelease: boolean; specification: boolean;
-  /** At spec-drafted: the guide verified the recorded revision and shows its summary. */
-  reviewed?: boolean;
+  /** At spec-drafted: the guide verified the recorded revision and shows its summary. The value is the frozen approval mode. */
+  reviewed?: 'local' | 'github-comments';
 }
 
 // Menu labels and hints are ASCII and name no command: the terminal draws a compact menu only for ASCII rows.
@@ -108,14 +108,17 @@ export function runChoices(state: State, facts: RunFacts): Choice<RunAction>[] {
     case 'spec-drafted': return facts.reviewed
       ? [
         { value: 'browser', label: 'Review in the browser', hint: 'a read-only page' },
-        { value: 'approve', label: 'Approve this specification', hint: 'you type the confirmation' },
+        // A project with comment approval approves on its pull request; the terminal approval refuses that mode.
+        ...(facts.reviewed === 'local' ? [{ value: 'approve', label: 'Approve this specification', hint: 'you type the confirmation' } as const] : []),
         { value: 'more', label: 'More choices', hint: 'read here, edit, record edits, cancel' },
         STOP,
       ]
       : [{ value: 'again', label: 'Try again', hint: 'read the recorded specification' }, { value: 'more', label: 'More choices', hint: 'read here, edit, record edits, cancel' }, STOP];
     case 'paused': return [{ value: 'continue', label: 'The cause is corrected: continue the run' }, STOP, CANCEL];
-    case 'spec-approved': case 'tests-staged': case 'building': case 'verifying': case 'reviewing': case 'repair':
-      return [{ value: 'continue', label: 'Continue to the tests and the build', hint: 'model calls' }, STOP, CANCEL];
+    // Just after approval the next step is the most likely choice. In a later stage Enter stops, as it did before.
+    case 'spec-approved': return [{ value: 'continue', label: 'Continue to the tests and the build', hint: 'model calls' }, STOP, CANCEL];
+    case 'tests-staged': case 'building': case 'verifying': case 'reviewing': case 'repair':
+      return [STOP, { value: 'continue', label: 'Continue to the tests and the build', hint: 'model calls' }, CANCEL];
     default: return [];
   }
 }
