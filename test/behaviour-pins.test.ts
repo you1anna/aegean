@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BuilderSession, builderResource, builderContainerArgs } from '../src/adapters/builder-session.js';
 import { containerArgs } from '../src/adapters/verifier.js';
-import { docker } from '../src/adapters/container-runtime.js';
 import { prepareRun } from '../src/application/prepare.js';
 import type { Result } from '../src/adapters/process.js';
 import { fixture } from './helpers/coordinator.js';
@@ -43,17 +42,18 @@ test('the Builder session creates its volume and containers with unchanged argum
   const root = await mkdtemp(join(tmpdir(), 'aegean-pin-'));
   const resource = builderResource(id, root);
   const calls: string[][] = [];
-  const execute = async (_file: string, args: readonly string[]): Promise<Result> => { calls.push([...args]); return { code: 0, stdout: 'ready', stderr: '', durationMs: 1, interrupted: false }; };
+  const execute = async (file: string, args: readonly string[]): Promise<Result> => { calls.push([file, ...args]); return { code: 0, stdout: 'ready', stderr: '', durationMs: 1, interrupted: false }; };
   try {
     await mkdir(resource.seed, { recursive: true });
     await new BuilderSession(resource, async () => {}, execute, root).start();
-    const prefix = docker([]);
+    // Every call goes to the Docker client with the Colima context of the verifier VM.
+    const prefix = ['docker', '--context', 'colima-aegean'];
     for (const call of calls) assert.deepEqual(call.slice(0, prefix.length), prefix);
-    assert.deepEqual(calls.slice(0, 4).map(call => call.slice(prefix.length)), [
-      ['image', 'inspect', resource.image],
-      ['volume', 'create', '--driver=local', '--opt=type=tmpfs', '--opt=device=tmpfs', '--opt=o=size=128m,uid=65534,gid=65534,mode=0700', resource.volume],
-      builderContainerArgs(resource, 'collector'),
-      builderContainerArgs(resource, 'writer'),
+    assert.deepEqual(calls.slice(0, 4), [
+      [...prefix, 'image', 'inspect', resource.image],
+      [...prefix, 'volume', 'create', '--driver=local', '--opt=type=tmpfs', '--opt=device=tmpfs', '--opt=o=size=128m,uid=65534,gid=65534,mode=0700', resource.volume],
+      [...prefix, ...builderContainerArgs(resource, 'collector')],
+      [...prefix, ...builderContainerArgs(resource, 'writer')],
     ]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
@@ -66,8 +66,9 @@ test('the request size refusal keeps its byte limit and its text', async () => {
     for (const request of ['x'.repeat(60_001), 'é'.repeat(30_001), '   \n']) {
       await assert.rejects(prepareRun(dir, request, signal), (error: Error) => refusal.test(error.message));
     }
+    // A request at the limit passes the size check and reaches the next check, the expected digest, before any host access.
     for (const request of ['x'.repeat(60_000), 'é'.repeat(30_000)]) {
-      await assert.rejects(prepareRun(dir, request, signal), (error: Error) => !refusal.test(error.message));
+      await assert.rejects(prepareRun(dir, request, signal, { digest: 'not-the-request-digest', base: 'base' }), { message: 'the request file changed after review' });
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

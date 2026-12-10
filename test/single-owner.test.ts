@@ -14,38 +14,44 @@ function places(text: string, token: RegExp): number[] {
 }
 
 // Every other 60,000 in the source is a minute in milliseconds or a command timeout, not the request limit.
-const TIME_USES: readonly (readonly [string, string])[] = [
-  ['src/application/cli-output.ts', 'ms < 60_000'],
-  ['src/application/decision-commands.ts', 'Date.now()) / 60_000'],
-  ['src/application/definition.ts', 'expiryMinutes * 60_000'],
-  ['src/application/guide.ts', 'g.now()) / 60_000'],
-  ['src/cli.ts', "required('--active-minutes')) * 60000"],
-  ['src/cli.ts', 'timeoutMs: 60000'],
-  ['src/domain/guide.ts', 'activeTimeoutMs / 60_000'],
-  ['src/domain/pilot-limits.ts', 'activeMinutes * 60_000'],
-  ['src/domain/pilot-limits.ts', 'expiresInMinutes * 60_000'],
-  ['src/domain/review-page.ts', 'ms / 60_000'],
+// Each entry gives the file, the expression and the number of times that the file contains it.
+const TIME_USES: readonly (readonly [string, string, number])[] = [
+  ['src/application/cli-output.ts', 'ms < 60_000', 1],
+  ['src/application/decision-commands.ts', 'Date.now()) / 60_000', 1],
+  ['src/application/definition.ts', 'expiryMinutes * 60_000', 1],
+  ['src/application/guide.ts', 'g.now()) / 60_000', 1],
+  ['src/cli.ts', "required('--active-minutes')) * 60000", 1],
+  ['src/cli.ts', 'timeoutMs: 60000', 1],
+  ['src/domain/guide.ts', 'activeTimeoutMs / 60_000', 2],
+  ['src/domain/pilot-limits.ts', 'activeMinutes * 60_000', 1],
+  ['src/domain/pilot-limits.ts', 'expiresInMinutes * 60_000', 1],
+  ['src/domain/review-page.ts', 'ms / 60_000', 1],
 ];
-const REQUEST_LIMIT_OWNER = ['src/domain/run.ts', 'export const REQUEST_MAX_BYTES = 60_000;'] as const;
+const REQUEST_LIMIT_OWNER = ['src/domain/run.ts', 'export const REQUEST_MAX_BYTES = 60_000;', 1] as const;
 
 test('the request byte limit has one owner: REQUEST_MAX_BYTES', async () => {
   const token = /\b60_?000\b/;
-  let owners = 0;
-  for (const [file, text] of await sources()) {
+  const files = await sources();
+  for (const [file, text] of files) {
     const explained = new Set<number>();
-    for (const [allowed, expression] of [...TIME_USES, REQUEST_LIMIT_OWNER]) {
+    for (const [allowed, expression, count] of [...TIME_USES, REQUEST_LIMIT_OWNER]) {
       if (allowed !== file) continue;
+      let found = 0;
       for (let at = text.indexOf(expression); at >= 0; at = text.indexOf(expression, at + 1)) {
+        // A longer number that starts with the expression, for example 600000, is not a match.
+        if (/[\w]/.test(text[at + expression.length] ?? '')) continue;
+        found++;
         for (const offset of places(expression, token)) explained.add(at + offset);
-        if (expression === REQUEST_LIMIT_OWNER[1]) owners++;
       }
+      assert.equal(found, count, `${file} contains \`${expression}\` ${found} times, expected ${count}`);
     }
     for (const at of places(text, token)) {
       const line = text.slice(0, at).split('\n').length;
       assert.ok(explained.has(at), `${file}:${line} writes the request limit 60000; import REQUEST_MAX_BYTES from src/domain/run.ts`);
     }
   }
-  assert.equal(owners, 1, 'src/domain/run.ts declares REQUEST_MAX_BYTES once');
+  // The refusal text takes its number from the owner. A runtime test pins the resulting text.
+  assert.equal(places(files.get('src/application/prepare.ts')!, /request must contain 1–\$\{REQUEST_MAX_BYTES\} bytes/).length, 1);
 });
 
 // Each candidate container flag and the candidate user have one owner in src/adapters/verifier.ts.

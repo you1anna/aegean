@@ -82,6 +82,17 @@ export async function fixture(options: { approvalMode?: 'local' | 'github-commen
       }
       await done;
     }
+    // A provider can outlive a killed CLI in its own process group. Stop each process whose command names this fixture.
+    const forms=[dir,await realpath(dir).catch(()=>dir)];
+    const leftovers=async()=>(await command('ps',['-ww','-eo','pid=,args='],{timeoutMs:10000})).stdout.split('\n')
+      .map(line=>line.trim().match(/^(\d+)\s+(.*)$/)).filter((match):match is RegExpMatchArray=>!!match&&Number(match[1])!==process.pid&&forms.some(form=>match[2]!.includes(form))).map(match=>Number(match[1]));
+    for(const pid of await leftovers()){try{process.kill(pid,'SIGKILL');}catch{/* already stopped */}}
+    for(const limit=Date.now()+10000;;){
+      const alive=(await leftovers()).filter(pid=>{try{process.kill(pid,0);return true;}catch{return false;}});
+      if(!alive.length)break;
+      if(Date.now()>limit)throw new Error(`fixture processes did not stop: ${alive.join(', ')}`);
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
   };
   const scenario=async(value:Record<string,unknown>)=>writeFile(join(home,'scenario.json'),JSON.stringify(value));
   const ledger=async()=>JSON.parse(await realGit(['--git-dir',control,'show','control:control.json']));

@@ -11,6 +11,9 @@ import { transition } from '../src/domain/workflow.js';
 import { POLICY } from '../src/domain/workflow-policy.js';
 import { digest } from '../src/domain/digest.js';
 import { registerTestRun, startTestRun, syntheticRun } from './helpers/runs.js';
+import { isolateGitConfig } from './helpers/git-config.js';
+
+isolateGitConfig();
 
 async function fixture(initial: unknown = emptyLedger()) {
   const root = await mkdtemp(join(tmpdir(), 'aegean-permits-'));

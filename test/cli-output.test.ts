@@ -218,9 +218,11 @@ test('through a pipe, the command line keeps the JSON contract for results and f
   assert.deepEqual(JSON.parse((await cli(['--version', '--json'])).stdout), JSON.parse(version.stdout));
   const outside = await mkdtemp(join(tmpdir(), 'aegean-output-'));
   try {
-    const project = (args: string[]) => command(process.execPath, [resolve('dist/src/cli.js'), ...args], { cwd: outside, timeoutMs: 10000 });
+    // A private HOME: the check never reads the operator's host settings.
+    const project = (args: string[]) => command(process.execPath, [resolve('dist/src/cli.js'), ...args], { cwd: outside, env: { ...process.env, HOME: outside }, timeoutMs: 10000 });
     const plainCheck = await project(['project', 'check']);
     assert.equal(plainCheck.code, 1);
+    assert.match(JSON.parse(plainCheck.stderr).error, /^ENOENT: no such file or directory, open '.*\/\.local\/state\/aegean\/settings\.json'$/);
     for (const args of [['project', 'check', '--json'], ['project', '--json', 'check']]) {
       const result = await project(args);
       assert.equal(result.code, 1); assert.equal(result.stderr, plainCheck.stderr, `--json changes the command: ${args.join(' ')}`);

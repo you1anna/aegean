@@ -7,6 +7,9 @@ import { GitLedger, emptyLedger } from '../src/adapters/ledger.js';
 import { checked, command } from '../src/adapters/process.js';
 import { acquireRunPermit, quiescentResources, reconcilePermitIntent, releaseQuiescentPermits } from '../src/application/ownership.js';
 import { startTestRun, syntheticRun } from './helpers/runs.js';
+import { isolateGitConfig } from './helpers/git-config.js';
+
+isolateGitConfig();
 
 const makeRun = (id = 'run-a', repository = 'owner/a', host = 'air') => syntheticRun({ id, repository, host, now: 1 });
 async function fixture(body: (f: { root: string; dir: string; remote: string; ledger: GitLedger; local: { id: string; generation: number; note: string } }) => Promise<void>): Promise<void> {

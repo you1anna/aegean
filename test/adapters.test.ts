@@ -10,6 +10,9 @@ import { subscriptionEnvironment, claudeArgs } from '../src/adapters/agents.js';
 import { containerArgs, exportCommit } from '../src/adapters/verifier.js';
 import { reportedUsage } from '../src/adapters/usage.js';
 import { frozenProject, registerTestRun, syntheticRun } from './helpers/runs.js';
+import { isolateGitConfig } from './helpers/git-config.js';
+
+isolateGitConfig();
 const frozen = frozenProject();
 
 test('token accounting preserves unknown and reads provider-reported usage only', () => {

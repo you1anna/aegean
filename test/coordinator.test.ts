@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile, access, mkdir, rm } from 'node:fs/promises';
+import { readFile, writeFile, access, mkdir, rm, realpath } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fixture } from './helpers/coordinator.js';
 import { STOP_REASONS } from '../src/domain/run.js';
@@ -17,6 +18,17 @@ test('recovery refuses an initializing lock and cancellation retains ownership u
   }finally{await f.cleanup();}
 });
 
+test('fixture cleanup stops a synthetic provider that outlived its CLI before it removes the fixture', async () => {
+  const f=await fixture({prerequisitesOnly:true});
+  // Node runs a script by its real path, so the provider names the fixture as /private/var/... on macOS.
+  const provider=spawn(process.execPath,['-e','setInterval(()=>{},1000)',join(await realpath(f.root),'bin/claude')],{detached:true,stdio:'ignore'});
+  provider.unref();
+  const pid=provider.pid!;
+  try { process.kill(pid,0); } catch { assert.fail('the synthetic provider did not start'); }
+  await f.cleanup();
+  assert.throws(()=>process.kill(pid,0),/ESRCH/);
+  await assert.rejects(access(f.dir),/ENOENT/);
+});
 test('candidate publication requires a separate exact human approval and excludes Builder scratch', async () => {
   const f=await fixture();try {
     await f.start(); await f.scenario({approved:true,builderScratch:true}); const built=await f.resume(); assert.equal(built.code,0,built.stderr);
