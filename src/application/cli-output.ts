@@ -1,6 +1,7 @@
 import { clean, wrap } from '../adapters/terminal.js';
 import { ENDED, checkLevel } from '../domain/guide.js';
 import { recoveryHint } from './cli-arguments.js';
+import { unsafeCharacters } from '../domain/visible-text.js';
 
 export { clean };
 
@@ -62,10 +63,16 @@ export function toPlain(value: unknown, ancestors: readonly object[] = []): Plai
   return Object.fromEntries(Object.entries(object).flatMap(([key, item]) => { const plain = toPlain(item, inner); return plain === undefined ? [] : [[key, plain]]; }));
 }
 
-/** JSON text that never throws. The output for JSON data is the same as JSON.stringify. Undefined gives no text. */
+/**
+ * JSON text that never throws. The data is the same as JSON.stringify gives; undefined gives no text.
+ * JSON.stringify escapes the C0 controls but not the C1 controls, the line separators or the direction characters.
+ * These can occur only in a string, so each becomes a \\u escape, and JSON.parse gives back the original text.
+ */
 export function toJson(value: unknown, space = 2): string | undefined {
-  try { return JSON.stringify(value, null, space); }
-  catch { return JSON.stringify(toPlain(value), null, space); }
+  let text: string | undefined;
+  try { text = JSON.stringify(value, null, space); }
+  catch { text = JSON.stringify(toPlain(value), null, space); }
+  return text?.replace(unsafeCharacters(), character => character === '\n' ? character : `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
 
 /** A field name for a person: "fullWorkflowReady" becomes "Full workflow ready". A data key, such as a run ID, stays as it is. */

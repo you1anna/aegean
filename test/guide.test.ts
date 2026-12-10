@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { guide, type Guide } from '../src/application/guide.js';
 import { renderBrief } from '../src/domain/definition.js';
 import { ProjectPreviewChanged } from '../src/application/definition.js';
-import { GuideStop, runChoices, checkFix, limitFault, LIMIT_FIELDS, REQUEST_TEMPLATE, requestTitle, type Choice, type GuideUi } from '../src/domain/guide.js';
+import { GuideStop, runChoices, moreChoices, checkFix, limitFault, LIMIT_FIELDS, REQUEST_TEMPLATE, requestTitle, type Choice, type GuideUi } from '../src/domain/guide.js';
 import { terminalUi, completePath, fileLink, openEditor, openPager, wrap } from '../src/adapters/terminal.js';
 import { brandLines, colourDepth, MARK_WIDTH, WORDMARK } from '../src/adapters/brand.js';
 import { validateArguments } from '../src/application/cli-arguments.js';
@@ -17,11 +17,22 @@ import { digest } from '../src/domain/digest.js';
 import { readFileSync, statSync } from 'node:fs';
 import type { State } from '../src/domain/run.js';
 import { fixture } from './helpers/coordinator.js';
+import { reviewModel, type ReviewLimits } from '../src/domain/review-page.js';
+import { defaultBudget } from '../src/domain/budgets.js';
 
 const id = 'run-00000000-0000-4000-8000-000000000000';
 const host = '11111111-1111-4111-8111-111111111111';
 const facts = { pilot: false, pilotExpired: false, acceptedRelease: false, specification: true };
 const values = (choices: Choice<string>[]) => choices.map(choice => choice.value);
+const commit = 'c'.repeat(40);
+const OPEN_NOTES = '# Review notes\n\n## Open questions\n\n- Which format? Recommendation: text.\n\n## Request coverage\n\n- Queue: NOT COVERED, because the request leaves it for later.\n';
+/** A review-page result that the real domain model builds from synthetic committed documents. */
+function reviewResult(options: { specCommit?: string; notes?: string; proposal?: string; limits?: ReviewLimits; opened?: boolean; writeError?: string; approvalMode?: 'local' | 'github-comments' } = {}) {
+  const specCommit = options.specCommit ?? commit;
+  const documents = { 'proposal.md': options.proposal ?? '# Print ok\n\n## Outcome\n\nThe tool prints ok.', 'specs/contract/spec.md': '### Requirement: Output\n\nThe CLI SHALL print ok.\n', 'allowed-paths.txt': 'app.cjs\n', 'review-notes.md': options.notes ?? OPEN_NOTES };
+  const summary = reviewModel(documents, { run: id, specCommit, digest: 'a'.repeat(64), approvalMode: options.approvalMode ?? 'local', limits: options.limits ?? { kind: 'policy', budget: defaultBudget }, now: 1_000_000 });
+  return { ...(options.writeError ? { writeError: options.writeError } : { path: `/cache/review/${id}-${specCommit.slice(0, 12)}.html` }), digest: 'a'.repeat(64), specCommit, opened: options.opened ?? false, summary };
+}
 
 /** Answers each question in order. A selection that the guide does not offer fails the test. */
 function scripted(answers: (string | ((choices: Choice<string>[], lines: string[], initial: string) => string | Promise<string>))[]) {
@@ -60,22 +71,27 @@ test('each live run state offers only its commands; later states and ended runs 
   assert.deepEqual(values(runChoices('requested', facts)), ['authorise', 'stop', 'cancel']);
   assert.deepEqual(values(runChoices('requested', { ...facts, pilot: true })), ['draft', 'stop', 'cancel']);
   assert.deepEqual(values(runChoices('requested', { ...facts, acceptedRelease: true })), ['draft', 'stop', 'cancel']);
-  assert.deepEqual(values(runChoices('spec-drafted', facts)), ['read', 'edit', 'record', 'approve', 'stop', 'cancel']);
+  // A verified summary gives four choices. Without one there is no approval. Comment approval happens on the pull request.
+  assert.deepEqual(values(runChoices('spec-drafted', { ...facts, reviewed: 'local' })), ['browser', 'approve', 'more', 'stop']);
+  assert.deepEqual(values(runChoices('spec-drafted', { ...facts, reviewed: 'github-comments' })), ['browser', 'more', 'stop']);
+  assert.deepEqual(values(runChoices('spec-drafted', facts)), ['again', 'more', 'stop']);
+  assert.deepEqual(values(moreChoices(facts)), ['read', 'edit', 'record', 'cancel', 'back']);
   // A run of another host has no local folder to read or edit.
-  assert.deepEqual(values(runChoices('spec-drafted', { ...facts, specification: false })), ['record', 'approve', 'stop', 'cancel']);
+  assert.deepEqual(values(moreChoices({ ...facts, specification: false })), ['record', 'cancel', 'back']);
   assert.deepEqual(values(runChoices('paused', facts)), ['continue', 'stop', 'cancel']);
-  // After approval the first choice stops: the build stage is outside the guide.
-  for (const state of ['spec-approved', 'tests-staged', 'building', 'verifying', 'reviewing', 'repair'] as const) assert.deepEqual(values(runChoices(state, facts)), ['stop', 'continue', 'cancel']);
+  // Just after approval, continue is the first and default choice. In a later stage Enter stops; the resume command keeps each gate.
+  assert.deepEqual(values(runChoices('spec-approved', facts)), ['continue', 'stop', 'cancel']);
+  for (const state of ['tests-staged', 'building', 'verifying', 'reviewing', 'repair'] as const) assert.deepEqual(values(runChoices(state, facts)), ['stop', 'continue', 'cancel']);
   for (const state of ['human-merge-review', 'merged', 'archived', 'cancelled', 'escalated'] as const) assert.deepEqual(runChoices(state, facts), []);
   // An expired authorisation cannot be replaced; no choice may lead to a command that fails.
-  for (const state of ['requested', 'spec-drafted', 'paused', 'building'] as State[]) assert.deepEqual(values(runChoices(state, { ...facts, pilot: true, pilotExpired: true })), ['cancel', 'stop']);
+  for (const state of ['requested', 'spec-drafted', 'paused', 'building'] as State[]) assert.deepEqual(values(runChoices(state, { ...facts, pilot: true, pilotExpired: true, reviewed: 'local' })), ['cancel', 'stop']);
+  // Each label and hint is ASCII and names no command, so the terminal can draw a compact menu.
+  for (const state of ['requested', 'spec-drafted', 'paused', 'spec-approved'] as State[]) for (const variant of [facts, { ...facts, reviewed: 'local' as const }, { ...facts, reviewed: 'github-comments' as const }, { ...facts, pilot: true }])
+    for (const choice of [...runChoices(state, variant), ...moreChoices(variant)]) { const text = `${choice.label} ${choice.hint ?? ''}`; assert.match(text, /^[ -~]*$/, text); assert.doesNotMatch(text, /aegean /, text); }
   assert.deepEqual(checkFix('claude-subscription')?.command, ['auth', 'login', 'claude']); assert.equal(checkFix('verifier-vm')?.terminal, false);
   assert.deepEqual(checkFix('pilot-prerequisites')?.command, ['qualify']); assert.equal(checkFix('pilot-prerequisites')?.terminal, false);
   for (const name of ['subscription-overflow', 'host-exclusions', 'release-acceptance']) assert.equal(checkFix(name), undefined, name);
   for (const fix of ['claude-subscription', 'codex-subscription', 'verifier-vm', 'pilot-prerequisites']) assert.equal(validateArguments(checkFix(fix)!.command), undefined);
-  // An incomplete draft shows its flags on the approval choice; a complete draft does not.
-  const approve = (flags?: string) => runChoices('spec-drafted', { ...facts, ...(flags ? { flags } : {}) }).find(choice => choice.value === 'approve')!.hint;
-  assert.equal(approve('2 open questions'), '2 open questions; you type the confirmation; aegean approve'); assert.equal(approve(), 'you type the confirmation; aegean approve');
 });
 
 test('the guide runs the documented command sequence to specification approval, then stops', async () => {
@@ -83,7 +99,7 @@ test('the guide runs the documented command sequence to specification approval, 
   const h = await harness([
     'new', 'yes', 'file', '/tmp/request.md',
     'authorise', 'enter', '', '6', '', '', '',
-    'draft', 'approve', 'no', 'approve', 'yes', choices => choices[0]!.value,
+    'draft', 'browser', 'approve', (choices, _lines, initial) => { assert.equal(initial, 'continue'); assert.deepEqual(values(choices), ['continue', 'stop', 'cancel']); return 'stop'; },
   ], args => {
     switch (args[0]) {
       case 'doctor': return readiness();
@@ -91,9 +107,10 @@ test('the guide runs the documented command sequence to specification approval, 
       case 'prepare': return { id, state: 'requested', reused: false };
       case 'authorize-pilot': pilot = true; return { authorized: true };
       case 'resume': state = 'spec-drafted'; return { run: { id } };
-      case 'approve': state = 'spec-approved'; return { authorized: true };
+      case 'approve': assert.deepEqual(args.slice(3), ['--expect-commit', commit]); state = 'spec-approved'; return { authorized: true };
+      case 'review-page': return reviewResult({ opened: args.includes('--open'), limits: { kind: 'pilot', budget: defaultBudget, expiresAt: 2_000_000 } });
       case 'status': return args.length === 1 ? { runs: [{ id: 'run-other', host, state: 'spec-drafted' }, { id: 'run-foreign', host: 'another', state: 'building' }, { id: 'run-old', host, state: 'cancelled' }] }
-        : { id, state, ...(pilot ? { pilot: { expiresAt: new Date(2_000_000).toISOString() } } : {}), ...(state === 'requested' ? {} : { specification: '/state/spec/', spec: 'a'.repeat(64) }),
+        : { id, state, ...(pilot ? { pilot: { expiresAt: new Date(2_000_000).toISOString() } } : {}), ...(state === 'requested' ? {} : { specification: '/state/spec/', spec: 'a'.repeat(64), specCommit: commit }),
           ...(state === 'spec-drafted' ? { review: { projectRulesThatLimitedTheRequest: ['AGENTS.md: no code'], openQuestions: ['Which format?'], notCovered: ['Queue: NOT COVERED'] } } : {}), next: [] };
       default: return new Error(`unexpected command ${args.join(' ')}`);
     }
@@ -101,18 +118,25 @@ test('the guide runs the documented command sequence to specification approval, 
   try {
     const limits = join(h.state, 'pilot-limits.json');
     assert.deepEqual(h.commands(), ['doctor', 'status', 'project check', 'prepare --request /tmp/request.md', `status --run ${id}`,
-      `authorize-pilot --run ${id} --limits ${limits}`, `status --run ${id}`, `resume --run ${id}`, `status --run ${id}`, `status --run ${id}`, `approve --run ${id}`, `status --run ${id}`]);
+      `authorize-pilot --run ${id} --limits ${limits}`, `status --run ${id}`, `resume --run ${id}`, `status --run ${id}`, `review-page --run ${id}`, `review-page --run ${id} --open`,
+      `status --run ${id}`, `approve --run ${id} --expect-commit ${commit}`, `status --run ${id}`]);
     assert.deepEqual(h.outcome, { run: id, interrupted: false }); assert.deepEqual(h.unused, []);
     // The entered limits pass the owner schema and stay private.
     const saved = PilotLimitsSchema.parse(JSON.parse(await readFile(limits, 'utf8')));
     assert.equal(saved.maxModelCalls, 6); assert.equal(saved.expiresInMinutes, LIMIT_FIELDS[0].initial); assert.equal((await stat(limits)).mode & 0o077, 0);
     const text = h.text();
-    for (const expected of ['$ aegean prepare --request /tmp/request.md', '1 unfinished run(s) belong to another host', 'README.md  10 bytes', 'AGENTS.md: no code', 'Which format?', 'Type the confirmation yourself', `aegean status --run ${id}`]) assert.ok(text.includes(expected), expected);
+    for (const expected of ['$ aegean prepare --request /tmp/request.md', '1 unfinished run(s) belong to another host', 'README.md  10 bytes', 'What will be built: Print ok', '1 requirement for the test writer. The Builder may change 1 path.',
+      'Which format? Recommendation: text.', 'Queue: NOT COVERED, because the request leaves it for later.', 'The review page is open in your browser.', 'Type the confirmation yourself', `aegean status --run ${id}`]) assert.ok(text.includes(expected), expected);
     assert.ok(!text.includes('$ aegean status --run'), 'status polls are not echoed');
-    // The first answer to an incomplete draft goes back and runs no approval. The lists appear once; the flags appear each time.
-    assert.equal(h.questions.filter(question => question === 'Do you want to approve the draft as it is?').length, 2);
-    assert.equal(text.split('The draft is not complete: 1 open question, 1 request need not covered. An approval accepts').length, 3);
-    assert.equal(text.split('Open questions that you must answer:').length, 2); assert.equal(text.split('The draft is not complete: 1 open question, 1 request need not covered. Correct').length, 3);
+    assert.ok(!text.includes('$ aegean review-page'), 'the summary and the page commands are not echoed');
+    // The main screen names no file path; only the explicit browser choice gives the page path.
+    assert.ok(!text.includes('/state/spec/')); assert.deepEqual(h.lines.filter(line => line.startsWith('PATH ')), [`PATH /cache/review/${id}-${commit.slice(0, 12)}.html`]);
+    assert.ok(text.indexOf('PATH /cache') > text.indexOf('What will be built'));
+    // The lists appear once for the revision; the advice repeats. No extra question comes before the typed approval.
+    assert.equal(text.split('Open questions that you must answer:').length, 2);
+    assert.equal(text.split('The Scout reports 1 open question, 1 request need not covered. Check each reason.').length, 3);
+    assert.ok(!h.questions.includes('Do you want to approve the draft as it is?'));
+    assert.doesNotMatch(text, /draft is not complete|Correct the specification files/);
     assert.match(text, /The pilot authorisation ends in 16 minutes, at \d\d:\d\d\. You cannot extend it\./); assert.ok(!text.includes('you can only cancel this run'));
   } finally { await h.cleanup(); }
 });
@@ -161,9 +185,10 @@ test('failed host checks offer only the commands that correct them; no configura
 });
 
 test('cancellation needs a second answer, and an expired pilot offers no resume', async () => {
-  const expired = { id, state: 'spec-drafted', pilot: { expiresAt: new Date(500).toISOString() }, specification: '/state/spec/', next: ['The pilot authorisation expired. It cannot be replaced.'] };
+  const expired = { id, state: 'spec-drafted', spec: 'a'.repeat(64), specCommit: commit, pilot: { expiresAt: new Date(500).toISOString() }, specification: '/state/spec/', next: ['The pilot authorisation expired. It cannot be replaced.'] };
   const h = await harness([id, choices => { assert.deepEqual(values(choices), ['cancel', 'stop']); return 'cancel'; }, 'no', 'stop'],
-    args => args[0] === 'doctor' ? readiness() : args.length === 1 ? { runs: [{ id, host, state: 'spec-drafted' }] } : args[0] === 'status' ? expired : new Error('unexpected'), { now: 1000 });
+    args => args[0] === 'doctor' ? readiness() : args.length === 1 ? { runs: [{ id, host, state: 'spec-drafted' }] } : args[0] === 'status' ? expired
+      : args[0] === 'review-page' ? reviewResult({ limits: { kind: 'expired', budget: defaultBudget, expiresAt: 500 } }) : new Error('unexpected'), { now: 1000 });
   try {
     assert.ok(!h.commands().some(command => /^(cancel|resume|approve|authorize-pilot)/.test(command)), h.commands().join('; '));
     assert.match(h.text(), /expired\. It cannot be replaced/); assert.ok(!h.text().includes('The pilot authorisation ends in'));
@@ -172,34 +197,39 @@ test('cancellation needs a second answer, and an expired pilot offers no resume'
 
 test('the specification review warns before the authorisation ends and keeps each file open until the operator closes it', async () => {
   const folder = await realpath(await mkdtemp(join(tmpdir(), 'aegean-spec-')));
-  await writeFile(join(folder, 'review-notes.md'), '# Review notes\n'); await writeFile(join(folder, 'proposal.md'), 'Synthetic proposal\n');
-  const drafted = { id, state: 'spec-drafted', spec: 'a'.repeat(64), pilot: { expiresAt: new Date(1000 + 9 * 60_000 + 59_000).toISOString() }, specification: folder, next: [] };
+  await writeFile(join(folder, 'review-notes.md'), '# Review notes\n'); await writeFile(join(folder, 'proposal.md'), 'Synthetic \u202Eproposal\u001b[2J\n');
+  const expiresAt = 1000 + 9 * 60_000 + 59_000;
+  const drafted = { id, state: 'spec-drafted', spec: 'a'.repeat(64), specCommit: commit, pilot: { expiresAt: new Date(expiresAt).toISOString() }, specification: folder, next: [] };
   const files: (string | undefined)[] = [];
   const pick = (value: string) => (choices: Choice<string>[]) => { files.push(choices.map(choice => `${choice.value}${choice.hint ? `:${choice.hint}` : ''}`).join(' ')); return value; };
-  const h = await harness([id, 'read', pick('review-notes.md'), pick('proposal.md'), pick('design.md'), pick(''), 'stop'],
-    args => args[0] === 'doctor' ? readiness() : args.length === 1 ? { runs: [{ id, host, state: 'spec-drafted' }] } : args[0] === 'status' ? drafted : new Error('unexpected'), { now: 1000 });
+  const h = await harness([id, 'more', 'read', pick('review-notes.md'), pick('proposal.md'), pick('design.md'), pick(''), 'stop'],
+    args => args[0] === 'doctor' ? readiness() : args.length === 1 ? { runs: [{ id, host, state: 'spec-drafted' }] } : args[0] === 'status' ? drafted
+      : args[0] === 'review-page' ? reviewResult({ notes: '# Review notes\n\n## Open questions\n\nNone reported.\n', limits: { kind: 'pilot', budget: defaultBudget, expiresAt } }) : new Error('unexpected'), { now: 1000 });
   try {
     assert.match(h.text(), /The pilot authorisation ends in 9 minutes, at \d\d:\d\d\. You cannot extend it\. After that time you can only cancel this run\./);
-    assert.deepEqual(h.lines.filter(line => line.startsWith('PAGE ')), ['PAGE review-notes.md', 'PAGE proposal.md']); assert.ok(h.lines.includes('Synthetic proposal\n'));
+    assert.deepEqual(h.lines.filter(line => line.startsWith('PAGE ')), ['PAGE review-notes.md', 'PAGE proposal.md']);
+    // A control or direction character reaches the pager only as a marker.
+    assert.ok(h.lines.includes('Synthetic \u27E8U+202E\u27E9proposal\u27E8U+001B\u27E9[2J\n'), h.lines.join('|'));
     assert.match(h.text(), /FAILED Cannot read design\.md/);
     // The allowed paths are part of the approval, so the guide offers them with the requirements.
     assert.match(files[0]!, /specs\/contract\/spec\.md allowed-paths\.txt design\.md/);
     // A file that was read is marked. One status poll serves all the files; the menu returns only after "Go back".
     assert.match(files[1]!, /^review-notes\.md:read proposal\.md /); assert.match(files[3]!, /^review-notes\.md:read proposal\.md:read specs/);
-    assert.deepEqual(h.commands(), ['doctor', 'status', `status --run ${id}`, `status --run ${id}`]);
-    // A complete draft has no flag and no second question before the approval.
-    assert.ok(!h.text().includes('The draft is not complete'));
+    assert.deepEqual(h.commands(), ['doctor', 'status', `status --run ${id}`, `review-page --run ${id}`, `status --run ${id}`]);
+    // A complete draft has no warning.
+    assert.ok(!h.text().includes('The Scout reports'));
   } finally { await h.cleanup(); await rm(folder, { recursive: true, force: true }); }
 });
 
 test('the specification review gives the path of each file for an editor outside the terminal', async () => {
   const folder = await realpath(await mkdtemp(join(tmpdir(), 'aegean-spec-')));
   await writeFile(join(folder, 'review-notes.md'), '# Review notes\n'); await writeFile(join(folder, 'proposal.md'), 'Synthetic proposal\n');
-  const drafted = { id, state: 'spec-drafted', spec: 'a'.repeat(64), specification: folder, next: [] };
+  const drafted = { id, state: 'spec-drafted', spec: 'a'.repeat(64), specCommit: commit, specification: folder, next: [] };
   const files: string[] = [];
   const pick = (value: string) => (choices: Choice<string>[]) => { files.push(choices.map(choice => `${choice.value}${choice.hint ? `:${choice.hint}` : ''}`).join(' ')); return value; };
-  const h = await harness([id, 'read', pick('paths'), pick(''), 'stop'],
-    args => args[0] === 'doctor' ? readiness() : args.length === 1 ? { runs: [{ id, host, state: 'spec-drafted' }] } : args[0] === 'status' ? drafted : new Error('unexpected'));
+  const h = await harness([id, 'more', 'read', pick('paths'), pick(''), 'stop'],
+    args => args[0] === 'doctor' ? readiness() : args.length === 1 ? { runs: [{ id, host, state: 'spec-drafted' }] } : args[0] === 'status' ? drafted
+      : args[0] === 'review-page' ? reviewResult() : new Error('unexpected'));
   try {
     // The choice comes after the files, so the cursor still starts on the review notes.
     assert.match(files[0]!, /^review-notes\.md .* tasks\.md paths $/);
@@ -210,16 +240,17 @@ test('the specification review gives the path of each file for an editor outside
     assert.match(h.text(), /After you save the files, select "Record my edits to the specification"\./);
     // A path is not a read file, and the guide runs no command to show the paths.
     assert.ok(!h.lines.some(line => line.startsWith('PAGE '))); assert.ok(!files[1]!.includes(':read'));
-    assert.deepEqual(h.commands(), ['doctor', 'status', `status --run ${id}`, `status --run ${id}`]);
+    assert.deepEqual(h.commands(), ['doctor', 'status', `status --run ${id}`, `review-page --run ${id}`, `status --run ${id}`]);
   } finally { await h.cleanup(); await rm(folder, { recursive: true, force: true }); }
 });
 
 test('an interrupted command stops the guide with the interruption result', async () => {
   const controller = new AbortController();
-  const h = await harness([id, 'record'], args => {
+  const h = await harness([id, 'more', 'record'], args => {
     if (args[0] === 'doctor') return readiness({ fullWorkflowReady: true });
     if (args[0] === 'resume') { controller.abort(); return new Error('interrupted before external effect'); }
-    return args.length === 1 ? { runs: [{ id, host, state: 'spec-drafted' }] } : { id, state: 'spec-drafted', next: [] };
+    if (args[0] === 'review-page') return reviewResult();
+    return args.length === 1 ? { runs: [{ id, host, state: 'spec-drafted' }] } : { id, state: 'spec-drafted', spec: 'a'.repeat(64), specCommit: commit, next: [] };
   }, { signal: controller.signal });
   try { assert.deepEqual(h.outcome, { run: id, interrupted: true }); assert.equal(h.commands().at(-1), `resume --run ${id}`); assert.match(h.text(), /keeps its state/); }
   finally { await h.cleanup(); }
@@ -677,14 +708,16 @@ test('a narrow menu shows the full question, choices, controls and selected answ
   const hint = 'you can review the list again before you decide';
   const choices = [{ value: 'yes', label, hint }, { value: 'stop', label: 'Stop here' }];
   const selection = t.ui.select(question, choices, 'stop');
-  const frame = t.screen().replace(/\s+/g, ' ');
-  assert.ok(frame.endsWith('Current choice 2 '));
+  const frame = t.screen();
+  // The rows wrap at 40 columns but fit on the screen, so the menu keeps its highlight.
+  assert.ok(frame.includes('\u276F 2. Stop here'));
   // Capture the menu before the first key. The final answer cannot satisfy these checks.
   t.keys('\x1b[A\r');
   assert.equal(await selection, 'yes');
   for (const text of [question, label, hint, 'Enter to select', 'Ctrl-C to stop']) assert.ok(frame.includes(text), text);
   assert.ok(t.screen().split('✔').at(-1)!.replace(/\s+/g, ' ').includes(`${question} ${label}`));
-  assert.equal(t.screen().replace(/\s+/g, ' ').split(hint).length - 1, 1, 'navigation does not print another copy of the menu');
+  // Each redraw and the close erase exactly the 8 physical rows of the frame: 2 + 3 + 1 + 2.
+  assert.deepEqual([...t.raw().matchAll(/\x1b\[(\d+)A/g)].map(match => Number(match[1])), [8, 8]);
   const cancelled = t.ui.select(question, choices);
   t.keys('\x03');
   await assert.rejects(cancelled, (error: unknown) => error instanceof GuideStop && error.interrupted);
@@ -710,7 +743,8 @@ test('menu redraws erase only their own rows, including on cancellation or input
   const complete = '✔ Which? Second\n';
   const title = '? Which?\n  1. First\n';
   for (const [columns, expected] of [
-    [40, title + '  2. Second\n  Up/Down or a number to move. Enter to\n  select. Ctrl-C to stop.\nCurrent choice 2\n' + complete],
+    // The terminal wraps the controls row at 40 columns. The menu still draws its highlight.
+    [40, title + '❯ 2. Second\n  Up/Down or a number to move. Enter to select. Ctrl-C to stop.\n' + complete],
     [80, title + '❯ 2. Second\n  Up/Down or a number to move. Enter to select. Ctrl-C to stop.\n' + complete],
   ] as const) {
     const t = terminal(undefined, {}, columns);
@@ -718,7 +752,8 @@ test('menu redraws erase only their own rows, including on cancellation or input
     assert.equal(await t.ui.select('Which?', choices, 'b'), 'b');
     assert.equal(t.screen(), expected);
   }
-  for (const [columns, rows, expectedRows] of [[80, 24, 4], [40, 24, 1], [80, 3, 1]] as const) {
+  // The erased rows equal the physical rows of the frame: at 40 columns the controls row takes 2. A short screen falls back.
+  for (const [columns, rows, expectedRows] of [[80, 24, 4], [40, 24, 5], [80, 3, 1], [40, 5, 1]] as const) {
     for (const ending of ['enter', 'interrupt', 'end']) {
       const t = terminal(undefined, {}, columns, rows);
       t.ui.verbatim('Text above the menu');
@@ -748,7 +783,8 @@ test('long paths and wide characters stay visible; a resize preserves the earlie
   assert.ok(!t.raw().includes('\x1b[4A'), 'the narrow screen cannot erase the previous wide frame');
   assert.match(t.screen().slice(beforeResize), /^\? Which\?\n  1\. First\n  2\. Second\n[\s\S]*Current choice 2\n✔ Which\? Second\n$/);
 
-  const narrow = terminal(undefined, {}, 40);
+  // Five physical rows do not fit on a screen of four rows, so this menu starts in scrollback mode.
+  const narrow = terminal(undefined, {}, 40, 4);
   const resized = narrow.ui.select('Which?', options, 'b');
   const beforeKey = narrow.raw().length;
   narrow.output.columns = 38;
@@ -761,14 +797,20 @@ test('long paths and wide characters stay visible; a resize preserves the earlie
 
   const path = '/' + 'x'.repeat(90);
   const unicode = '界'.repeat(35);
-  for (const label of [path, unicode]) {
+  // A long ASCII path wraps to 2 rows in a compact frame of 4 rows. A wide character has no certain column count, so it falls back.
+  for (const [label, erased] of [[path, 4], [unicode, 1]] as const) {
     const term = terminal(undefined, {}, 80);
     const choice = term.ui.select('Which?', [{ value: 'a', label }]);
     assert.ok(term.screen().includes(label));
     term.keys('\r');
     await choice;
-    assert.deepEqual([...term.raw().matchAll(/\x1b\[(\d+)A/g)].map(m => Number(m[1])), [1]);
+    assert.deepEqual([...term.raw().matchAll(/\x1b\[(\d+)A/g)].map(m => Number(m[1])), [erased]);
   }
+  // A row of exactly the terminal width has no certain cursor position after it, so the menu falls back.
+  const exact = terminal(undefined, {}, 40);
+  const edge = exact.ui.select('Which?', [{ value: 'a', label: 'x'.repeat(40 - 5) }]);
+  exact.keys('\r'); await edge;
+  assert.ok(exact.screen().includes('Current choice 1'));
   for (const [question, hint] of [['Résumé?', 'short'], ['Which?', '例']] as const) {
     const term = terminal(undefined, {}, 80);
     const choice = term.ui.select(question, [{ value: 'a', label: 'One', hint }]);
@@ -846,7 +888,7 @@ test('the guide drives the real commands to a drafted specification; the command
       if (result.code !== 0) throw new Error(JSON.parse(result.stderr.trim().split('\n').at(-1)!).error);
       return JSON.parse(result.stdout);
     };
-    const first = scripted(['yes', 'file', join(f.dir, 'request.md'), 'draft', 'read', 'review-notes.md', '', 'stop']);
+    const first = scripted(['yes', 'file', join(f.dir, 'request.md'), 'draft', 'more', 'read', 'review-notes.md', '', 'stop']);
     const outcome = await guide({ ui: first.ui, execute, edit: async () => false, state: f.state, signal: new AbortController().signal, now: Date.now });
     const run = await f.current();
     assert.equal(run.state, 'spec-drafted'); assert.deepEqual(outcome, { run: run.id, interrupted: false });
@@ -854,11 +896,191 @@ test('the guide drives the real commands to a drafted specification; the command
     assert.match(first.text(), /fixture\/project at revision [a-f0-9]{12}/); assert.match(first.text(), /aegean\.json|app\.cjs/);
     assert.match(first.text(), /Synthetic open question/); assert.match(first.text(), /# Review notes/);
     // A second session finds the unfinished run, makes no model call and leaves the approval to the terminal prompt.
-    const second = scripted([run.id, choices => { assert.deepEqual(values(choices), ['read', 'edit', 'record', 'approve', 'stop', 'cancel']); return 'approve'; }, 'yes', 'stop']);
+    const second = scripted([run.id, choices => { assert.deepEqual(values(choices), ['browser', 'approve', 'more', 'stop']); return 'approve'; }, 'stop']);
     await guide({ ui: second.ui, execute, edit: async () => false, state: f.state, signal: new AbortController().signal, now: Date.now });
-    // The status command reads the flags from the notes file; a new session shows them without a model call.
-    assert.match(second.text(), /Synthetic open question/); assert.match(second.text(), /The draft is not complete: 1 open question\./);
+    // The review command reads the warnings from the committed notes; a new session shows them without a model call.
+    assert.match(second.text(), /Synthetic open question/); assert.match(second.text(), /The Scout reports 1 open question\. Check each reason\./);
     assert.match(second.text(), /FAILED Human decision requires the operator at an interactive terminal/);
     assert.equal((await f.current()).state, 'spec-drafted'); assert.equal((await f.events()).filter(event => event.role).length, 1);
   } finally { await f.cleanup(); }
+});
+
+/** A run at spec-drafted whose status and review answers the test controls. */
+function draftedRun(respond: (args: string[]) => unknown, status: () => Record<string, unknown>) {
+  return (args: string[]) => {
+    if (args[0] === 'doctor') return readiness();
+    if (args[0] === 'status') return args.length === 1 ? { runs: [{ id, host, state: 'spec-drafted' }] } : { id, state: 'spec-drafted', spec: 'a'.repeat(64), specification: '/state/spec/', next: [], ...status() };
+    return respond(args);
+  };
+}
+
+test('a revision recorded after the browser opens is shown before the next approval, and the approval names it', async () => {
+  const second = 'f'.repeat(40);
+  let current = commit, approvals: string[] = [];
+  const h = await harness([id, 'browser', 'approve', 'stop'], draftedRun(args => {
+    if (args[0] === 'review-page') { const result = reviewResult({ specCommit: current, opened: true }); if (args.includes('--open')) current = second; return result; }
+    if (args[0] === 'approve') { approvals.push(args.at(-1)!); return { authorized: true }; }
+    return new Error('unexpected');
+  }, () => ({ specCommit: current })));
+  try {
+    const text = h.text();
+    assert.ok(text.indexOf('The specification changed after the summary that you saw') > text.indexOf('The review page is open'));
+    assert.equal(text.split('Open questions that you must answer:').length, 3, 'each revision gets its complete summary once');
+    assert.deepEqual(approvals, [second]);
+    assert.deepEqual(h.commands().filter(command => command.startsWith('review-page')), [`review-page --run ${id}`, `review-page --run ${id} --open`, `review-page --run ${id}`]);
+  } finally { await h.cleanup(); }
+});
+
+test('the guide takes the warnings from the committed summary, not from the worktree notes', async () => {
+  const h = await harness([id, 'stop'], draftedRun(args => args[0] === 'review-page' ? reviewResult() : new Error('unexpected'),
+    () => ({ specCommit: commit, review: { projectRulesThatLimitedTheRequest: [], openQuestions: [], notCovered: [] } })));
+  try { assert.match(h.text(), /Which format\? Recommendation: text\./); assert.match(h.text(), /The Scout reports 1 open question, 1 request need not covered\./); }
+  finally { await h.cleanup(); }
+});
+
+test('an unverified or foreign pilot record shows limits as unavailable and does not reduce the menu', async () => {
+  let offered: string[] = [];
+  const h = await harness([id, choices => { offered = values(choices); return 'stop'; }], draftedRun(args => args[0] === 'review-page'
+    ? reviewResult({ limits: { kind: 'unavailable', reason: 'The pilot record does not match this run, its decision or this release.' } }) : new Error('unexpected'),
+  // The status field holds an expired time from a record that the review could not verify.
+  () => ({ specCommit: commit, pilot: { expiresAt: new Date(500).toISOString() } })), { now: 1000 });
+  try {
+    assert.deepEqual(offered, ['browser', 'approve', 'more', 'stop']);
+    assert.ok(!h.text().includes('The pilot authorisation ends in')); assert.ok(!h.text().includes('expired'));
+  } finally { await h.cleanup(); }
+});
+
+test('a page write failure keeps the summary and Approve; a browser that does not open still gives the path', async () => {
+  let written = false;
+  const offered: string[][] = [];
+  const h = await harness([id, 'browser', choices => { offered.push(values(choices)); return 'browser'; }, choices => { offered.push(values(choices)); return 'stop'; }], draftedRun(args => {
+    if (args[0] !== 'review-page') return new Error('unexpected');
+    if (!args.includes('--open')) return reviewResult();
+    if (!written) { written = true; return reviewResult({ writeError: 'the review folder must be outside the project' }); }
+    return reviewResult({ opened: false });
+  }, () => ({ specCommit: commit })));
+  try {
+    assert.match(h.text(), /FAILED Cannot write the review page: the review folder must be outside the project/);
+    assert.match(h.text(), /The browser did not open the page\. Open this file in your browser:/);
+    assert.deepEqual(h.lines.filter(line => line.startsWith('PATH ')), [`PATH /cache/review/${id}-${commit.slice(0, 12)}.html`]);
+    assert.deepEqual(offered, [['browser', 'approve', 'more', 'stop'], ['browser', 'approve', 'more', 'stop']]);
+  } finally { await h.cleanup(); }
+});
+
+test('a verification failure clears the kept revision and offers only Try again, More choices and Stop', async () => {
+  let current = commit, fail = false;
+  const offered: string[][] = [];
+  const pick = (value: string) => (choices: Choice<string>[]) => { offered.push(values(choices)); return value; };
+  const h = await harness([id, pick('more'), 'back', pick('again'), pick('more'), 'back', pick('stop')], draftedRun(args => {
+    if (args[0] !== 'review-page') return new Error('unexpected');
+    if (fail) { fail = false; return new Error('the committed specification differs from the recorded revision; no page was written'); }
+    return reviewResult({ specCommit: current });
+  }, () => {
+    // After the first menu, another terminal records a revision whose blobs cannot be verified once.
+    if (offered.length === 1 && current === commit) { current = 'e'.repeat(40); fail = true; }
+    return { specCommit: current };
+  }));
+  try {
+    assert.deepEqual(offered, [['browser', 'approve', 'more', 'stop'], ['again', 'more', 'stop'], ['browser', 'approve', 'more', 'stop'], ['browser', 'approve', 'more', 'stop']]);
+    assert.match(h.text(), /FAILED the committed specification differs from the recorded revision/);
+    assert.match(h.text(), /The guide shows the specification only after it verifies the recorded revision\./);
+    assert.ok(!h.commands().some(command => command.startsWith('approve')));
+  } finally { await h.cleanup(); }
+});
+
+test('a failed status read after a review keeps the reviewed revision for the approval', async () => {
+  let reads = 0; const approvals: string[] = [];
+  const h = await harness([id, 'browser', 'again', 'approve', 'stop'], args => {
+    if (args[0] === 'doctor') return readiness();
+    if (args[0] === 'status' && args.length === 1) return { runs: [{ id, host, state: 'spec-drafted' }] };
+    if (args[0] === 'status') return ++reads === 2 ? new Error('control ledger is unavailable') : { id, state: 'spec-drafted', spec: 'a'.repeat(64), specCommit: commit, next: [] };
+    if (args[0] === 'review-page') return reviewResult({ opened: true });
+    if (args[0] === 'approve') { approvals.push(args.at(-1)!); return { authorized: true }; }
+    return new Error('unexpected');
+  });
+  try {
+    assert.deepEqual(approvals, [commit]);
+    assert.equal(h.commands().filter(command => command === `review-page --run ${id}`).length, 1, 'the summary is not read again for the same revision');
+  } finally { await h.cleanup(); }
+});
+
+test('Ctrl-C while the page is written stops the guide; a run keeps its state', async () => {
+  const controller = new AbortController();
+  const h = await harness([id, 'browser'], draftedRun(args => {
+    if (args[0] !== 'review-page') return new Error('unexpected');
+    if (args.includes('--open')) { controller.abort(); return new Error('This operation was aborted'); }
+    return reviewResult();
+  }, () => ({ specCommit: commit })), { signal: controller.signal });
+  try { assert.deepEqual(h.outcome, { run: id, interrupted: true }); assert.ok(!h.lines.some(line => line.startsWith('PATH '))); }
+  finally { await h.cleanup(); }
+});
+
+test('a failed verification in the browser removes Approve until the guide verifies the revision again', async () => {
+  const offered: string[][] = []; let reads = 0;
+  const pick = (value: string) => (choices: Choice<string>[]) => { offered.push(values(choices)); return value; };
+  const h = await harness([id, pick('browser'), pick('again'), pick('stop')], draftedRun(args => {
+    if (args[0] !== 'review-page') return new Error('unexpected');
+    // The first summary verifies. The page and the next summary cannot verify the revision; the third read can.
+    reads++;
+    return reads === 1 || reads === 4 ? reviewResult() : new Error('the committed specification differs from the recorded revision; no page was written');
+  }, () => ({ specCommit: commit })));
+  try {
+    assert.deepEqual(offered, [['browser', 'approve', 'more', 'stop'], ['again', 'more', 'stop'], ['browser', 'approve', 'more', 'stop']]);
+    assert.match(h.text(), /The guide could not confirm the revision that you saw\./);
+    assert.ok(!h.commands().some(command => command.startsWith('approve')));
+  } finally { await h.cleanup(); }
+});
+
+test('the first verified summary after a failure shows each reason before Approve', async () => {
+  let reads = 0; const before: string[] = [];
+  const h = await harness([id, 'again', (choices, lines) => { before.push(lines.join('\n')); assert.deepEqual(values(choices), ['browser', 'approve', 'more', 'stop']); return 'stop'; }],
+    draftedRun(args => args[0] !== 'review-page' ? new Error('unexpected') : ++reads === 1 ? new Error('cannot read committed specification') : reviewResult(), () => ({ specCommit: commit })));
+  try {
+    for (const text of ['1 requirement for the test writer. The Builder may change 1 path.', 'Open questions that you must answer:', 'Which format? Recommendation: text.', 'Queue: NOT COVERED, because the request leaves it for later.'])
+      assert.ok(before[0]!.includes(text), text);
+  } finally { await h.cleanup(); }
+});
+
+test('a project with comment approval gets no terminal approval and is told where it approves', async () => {
+  let offered: string[] = [];
+  const h = await harness([id, choices => { offered = values(choices); return 'stop'; }],
+    draftedRun(args => args[0] === 'review-page' ? reviewResult({ approvalMode: 'github-comments' }) : new Error('unexpected'), () => ({ specCommit: commit })));
+  try {
+    assert.deepEqual(offered, ['browser', 'more', 'stop']);
+    assert.match(h.text(), /This project approves the specification by a comment on its pull request, not in the guide\. The description of the draft pull request gives the exact comment\./);
+  } finally { await h.cleanup(); }
+});
+
+test('a proposal without a useful title states what will be built from its first sentence', async () => {
+  const h = await harness([id, 'stop'], draftedRun(args => args[0] === 'review-page' ? reviewResult({ proposal: 'The CLI prints a short report. It has no options.\n' }) : new Error('unexpected'), () => ({ specCommit: commit })));
+  try { assert.match(h.text(), /What will be built: The CLI prints a short report\./); } finally { await h.cleanup(); }
+});
+
+test('a changed specification digest with the same commit removes the summary and Approve', async () => {
+  const offered: string[][] = []; let reads = 0;
+  const pick = (value: string) => (choices: Choice<string>[]) => { offered.push(values(choices)); return value; };
+  const h = await harness([id, pick('more'), 'back', pick('stop')], draftedRun(args => args[0] === 'review-page' ? reviewResult() : new Error('unexpected'),
+    () => ({ specCommit: commit, spec: ++reads === 1 ? 'a'.repeat(64) : 'b'.repeat(64) })));
+  try {
+    assert.deepEqual(offered, [['browser', 'approve', 'more', 'stop'], ['again', 'more', 'stop']]);
+    assert.match(h.text(), /The specification changed after the summary that you saw\./);
+  } finally { await h.cleanup(); }
+});
+
+test('the page result and a changed pilot record give the guide the newest verified limits', async () => {
+  const offered: string[][] = [];
+  const pick = (value: string) => (choices: Choice<string>[]) => { offered.push(values(choices)); return value; };
+  const valid = { kind: 'pilot' as const, budget: defaultBudget, expiresAt: 2_000_000 }, expired = { kind: 'expired' as const, budget: defaultBudget, expiresAt: 500 };
+  // The page reports an expired pilot that the first summary did not have.
+  const browser = await harness([id, pick('browser'), pick('stop')], draftedRun(args => args[0] !== 'review-page' ? new Error('unexpected')
+    : reviewResult({ limits: args.includes('--open') ? expired : valid }), () => ({ specCommit: commit })), { now: 1000 });
+  try { assert.deepEqual(offered.splice(0), [['browser', 'approve', 'more', 'stop'], ['cancel', 'stop']]); } finally { await browser.cleanup(); }
+  // A new pilot record makes the guide read the verified limits again.
+  let reads = 0, pilotReads = 0;
+  const changed = await harness([id, pick('more'), 'back', pick('stop')], draftedRun(args => args[0] !== 'review-page' ? new Error('unexpected')
+    : reviewResult({ limits: ++reads === 1 ? valid : expired }), () => ({ specCommit: commit, pilot: { expiresAt: new Date(++pilotReads === 1 ? 2_000_000 : 500).toISOString() } })), { now: 1000 });
+  try {
+    assert.deepEqual(offered, [['browser', 'approve', 'more', 'stop'], ['cancel', 'stop']]);
+    assert.equal(changed.commands().filter(command => command === `review-page --run ${id}`).length, 2);
+  } finally { await changed.cleanup(); }
 });

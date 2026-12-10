@@ -22,6 +22,7 @@ import { reserveHost } from './adapters/host-activity.js';
 import { OperatorLog, setOperatorLog, failureCode } from './adapters/operator-log.js';
 import { readBoundedEvidenceFile } from './adapters/acceptance-evidence.js';
 import { guide } from './application/guide.js';
+import { reviewSpecification } from './application/review-page.js';
 import { terminalUi, openEditor } from './adapters/terminal.js';
 import { outputMode, renderResult, renderError, errorPayload, toJson, type View } from './application/cli-output.js';
 
@@ -87,7 +88,8 @@ async function dispatch(args: string[], report: (line: string) => void = line =>
       case 'authorize-pilot':
         if (optional('--limits')) { result=await decide(root,required('--run'),'pilot',parsePilotLimits(JSON.parse((await readBoundedEvidenceFile(resolve(required('--limits')),8192)).toString('utf8'))),controller.signal); break; }
         result = await decide(root, required('--run'), 'pilot', { expiresAt: Date.parse(required('--expires-at')), budget: { maxModelCalls: Number(required('--max-model-calls')), activeTimeoutMs: Number(required('--active-minutes')) * 60000, maxRepairs: Number(required('--max-repairs')), maxRevisions: Number(required('--max-revisions')) } }, controller.signal); break;
-      case 'approve': result = await decide(root, required('--run'), 'approve', {}, controller.signal); break;
+      case 'approve': { const expectCommit = optional('--expect-commit'); result = await decide(root, required('--run'), 'approve', expectCommit ? { expectCommit } : {}, controller.signal); break; }
+      case 'review-page': result = await reviewSpecification(root, required('--run'), args.includes('--open'), controller.signal); break;
       case 'publish':
         await decide(root, required('--run'), 'publish', {}, controller.signal);
         result = await resume(root, required('--run'), controller.signal); break;
@@ -154,6 +156,6 @@ try {
   if (controller.signal.aborted) process.exitCode = 130;
 } catch (error) {
   const payload = errorPayload(error, args[0]);
-  console.error(outputMode(args, process.stderr.isTTY === true) === 'text' ? renderError(payload, view(process.stderr)) : JSON.stringify(payload));
+  console.error(outputMode(args, process.stderr.isTTY === true) === 'text' ? renderError(payload, view(process.stderr)) : toJson(payload, 0));
   process.exitCode = controller.signal.aborted ? 130 : 1;
 }

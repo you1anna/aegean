@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import type { Readable, Writable } from 'node:stream';
 import { GuideStop, type Choice, type GuideUi, type TextOptions } from '../domain/guide.js';
 import { brandLines } from './brand.js';
+import { unsafeCharacters } from '../domain/visible-text.js';
 
 type Input = Readable & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
 type Output = Writable & { isTTY?: boolean; columns?: number; rows?: number };
@@ -16,15 +17,12 @@ const rowWidth = (output: Output) => Math.max(1, (output.columns || 80) - 1);
 interface Key { name?: string; ctrl?: boolean; sequence?: string }
 type Colour = Parameters<typeof styleText>[0];
 
-// C0 and C1 controls except the line feed, and the Unicode bidirectional overrides that can disguise text.
-const CONTROLS = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F‪-‮⁦-⁩]/g;
-
 /**
  * Removes terminal control sequences and control characters. Results contain text from processes, repositories
  * and models, which must not move the cursor, clear the screen, change the window title or hide a link.
  */
 export function clean(text: string, multiline = false): string {
-  const safe = stripVTControlCharacters(text).replace(/\r\n?/g, '\n').replaceAll('\t', '  ').replace(CONTROLS, '');
+  const safe = stripVTControlCharacters(text).replace(/\r\n?/g, '\n').replaceAll('\t', '  ').replace(unsafeCharacters(), character => character === '\n' ? character : '');
   return multiline ? safe : safe.replace(/\s*\n\s*/g, ' ');
 }
 
@@ -103,7 +101,12 @@ function selectionMenu<T extends string>(output: Output, question: string, choic
   const lines = [`? ${title}`, ...items.map(item => ` ${item.prefix}${item.label}${item.hint}`), controls];
   const width = () => rowWidth(output);
   let columns = output.columns, rows = output.rows, drawn = 0;
-  let compact = Boolean(columns && rows && lines.length < rows && lines.every(line => line.length < width() && /^[ -~]*$/.test(line)));
+  // The terminal wraps a long row itself. A row of exactly the terminal width is left out: terminals differ on where
+  // the cursor goes after it, so its row count is not certain.
+  const physical = (line: string) => Math.max(1, Math.ceil(line.length / columns!));
+  const fits = () => Boolean(columns && rows && lines.every(line => /^[ -~]*$/.test(line) && (line.length === 0 || line.length % columns! !== 0))
+    && lines.reduce((sum, line) => sum + physical(line), 0) < rows!);
+  let compact = fits();
   let listed = false;
 
   function clear() {
@@ -129,7 +132,8 @@ function selectionMenu<T extends string>(output: Output, question: string, choic
           return (n === index ? paint(['bold', 'cyan'], '❯' + label) : ' ' + label) + paint('dim', item.hint);
         }), paint('dim', controls)];
         output.write(frame.join('\n') + '\n');
-        drawn = frame.length;
+        // The frame has the same text as lines; the colours add no column.
+        drawn = lines.reduce((sum, line) => sum + physical(line), 0);
       } else {
         if (!listed) {
           output.write(lines.map(line => wrap(line, width())).join('\n') + '\n');

@@ -12,8 +12,8 @@ import { transition } from '../domain/workflow.js';
 import type { Event, Run } from '../domain/run.js';
 import type { ExecutionBudget } from '../domain/budgets.js';
 import { hostConfig, stateRoot, doctor } from './runtime.js';
-import { loadLocalRun, localReview, type LocalRun } from './run-record.js';
-import { reviewFlags, REVIEW_NOTES } from '../domain/scout.js';
+import { loadLocalRun, type LocalRun } from './run-record.js';
+import { MISSING_NOTES, parseReviewNotes, reviewAdvice, REVIEW_NOTES } from '../domain/scout.js';
 import { baselineText } from './build-checks.js';
 import { acquireRunPermit, quiescentResources, releaseQuiescentPermits } from './ownership.js';
 import { buildSpecArtifact, buildPublicationArtifact, buildRevisionArtifact, persistLocalDecision, frozenProject, validateLocalPublication, type LocalDecisionArtifact } from './decisions.js';
@@ -21,8 +21,24 @@ import { pilotArtifact, persistPilot, executionAuthorization, savedPilot, repeat
 import { RUN_ID } from '../domain/run.js';
 
 type Action = 'approve' | 'publish' | 'revise' | 'pilot';
-export interface DecisionOptions { scope?: 'implementation' | 'contract'; expiresAt?: number; budget?: ExecutionBudget; limitsDigest?: string }
+export interface DecisionOptions {
+  scope?: 'implementation' | 'contract'; expiresAt?: number; budget?: ExecutionBudget; limitsDigest?: string;
+  /** The specification commit that the operator reviewed. The approval refuses another commit; it never widens a gate. */
+  expectCommit?: string;
+}
 type Artifact = LocalDecisionArtifact | PilotArtifact;
+
+/**
+ * The warning text from the notes at the recorded specification commit. Only a path that is not in that commit counts
+ * as missing notes; any other Git failure stops the approval before the prompt.
+ */
+async function committedAdvice(local: LocalRun, run: Run, signal: AbortSignal): Promise<string | undefined> {
+  const path = `openspec/changes/${run.id}/${REVIEW_NOTES}`, options = { cwd: local.worktree, signal };
+  // Only a regular file counts as notes. A folder or a link at that path gives missing notes, as on the review page.
+  if (!/^100(?:644|755) blob [0-9a-f]{40}\t/.test(await candidateGitChecked(['ls-tree', run.specCommit!, '--', path], options))) return MISSING_NOTES;
+  const advice = reviewAdvice(parseReviewNotes(await candidateGitChecked(['show', `${run.specCommit}:${path}`], { ...options, maxBytes: 200_000 })));
+  return advice && `${advice} The reasons are in ${REVIEW_NOTES} in the changes above.`;
+}
 
 /** Remote reads do not trust the candidate's origin or a PR number alone. */
 async function remoteIdentity(local: LocalRun, run: Run, action: Action, signal: AbortSignal) {
@@ -69,6 +85,8 @@ export function decisionCoordinator(confirm = confirmHumanDecision) {
       }
       if (action === 'approve') {
         if (run.state !== 'spec-drafted') throw new Error('specification approval requires spec-drafted state');
+        // This check runs before the typed prompt and again before the decision is recorded.
+        if (options.expectCommit !== undefined && run.specCommit !== options.expectCommit) throw new Error('the specification changed after your review; no decision was recorded');
         if (await candidateGitChecked(['rev-parse', 'HEAD'], { cwd: local.worktree }) !== run.specCommit || await candidateGitChecked(['status', '--porcelain'], { cwd: local.worktree })) throw new Error('specification head changed; resume to freeze the revised specification');
         return buildSpecArtifact(root, dir, local, run);
       }
@@ -91,11 +109,12 @@ export function decisionCoordinator(confirm = confirmHumanDecision) {
         return { artifact, run, summary: '', authorized: true };
       }
       const request = (await readBoundedEvidenceFile(local.sourceRequest, 60_000)).toString('utf8');
-      const patch = action === 'pilot' ? '' : await candidateGitChecked(['diff', local.base, action === 'revise' ? 'HEAD' : action === 'approve' ? run.specCommit! : run.commit!], { cwd: local.worktree, maxBytes: 200_000, signal });
+      // --text: a -diff attribute in the candidate cannot hide a specification document from the approval.
+      const patch = action === 'pilot' ? '' : await candidateGitChecked(['diff', ...(action === 'approve' ? ['--text'] : []), local.base, action === 'revise' ? 'HEAD' : action === 'approve' ? run.specCommit! : run.commit!], { cwd: local.worktree, maxBytes: 200_000, signal });
       const tokenPolicy = action === 'pilot' ? (await frozenProject(local,run,{allowMissingWorktree:true})).modelExecution?.budget : undefined;
-      // The approval reads the committed specification; the check above proves that the folder equals that revision.
-      const flags = action === 'approve' ? await localReview(local).then(review => review && reviewFlags(review)) : undefined;
-      const incomplete = flags ? `\nThe draft is not complete: ${flags}. Read ${REVIEW_NOTES} in the changes above. An approval accepts the specification as it is.\n` : '';
+      // The warnings come from the committed notes at the recorded commit, as the review page does; a worktree edit cannot change them.
+      const advice = action === 'approve' ? await committedAdvice(local, run, signal) : undefined;
+      const incomplete = advice ? `\n${advice}\n` : '';
       const baseline = action === 'publish' ? await baselineText(dir, run.suite) : undefined;
       // The artifact holds the expiry in epoch milliseconds. The person who types the confirmation needs a time.
       const ends = action === 'pilot' && options.expiresAt ? `Authorisation ends: ${new Date(options.expiresAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })} (${Math.round((options.expiresAt - Date.now()) / 60_000)} minutes from now). The Scout draft, your specification review and the build must finish before then.\n` : '';

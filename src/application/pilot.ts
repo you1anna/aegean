@@ -38,14 +38,31 @@ export function repeatedPilot(saved: PilotArtifact, run: string, requested: { ex
   if (saved.expiresAt <= now) throw new Error(`pilot authorization expired at ${new Date(saved.expiresAt).toISOString()}; it cannot be replaced. Cancel this run and prepare a new run`);
   return { alreadyAuthorized: true as const, expiresAt: new Date(saved.expiresAt).toISOString(), budget: saved.budget };
 }
+/** The run and decision-binding checks of a saved pilot record. It reads only; a fault throws. */
+async function assertPilotScope(root: string, dir: string, local: LocalRun, run: Run, saved: z.infer<typeof PilotRecord>): Promise<void> {
+  const actual = await pilotArtifact(root, dir, local, run, saved.artifact.expiresAt, saved.artifact.budget, saved.artifact.limitsDigest);
+  assertDecision(saved.decision, 'pilot', run.id, actual, run.approver);
+  if (digest(JSON.stringify(actual)) !== digest(JSON.stringify(saved.artifact)) || saved.decision.decidedAt >= actual.expiresAt) throw new Error('pilot authorization scope changed');
+}
+export type PilotView = { kind: 'none' } | { kind: 'valid'; budget: ExecutionBudget; expiresAt: number } | { kind: 'expired'; budget: ExecutionBudget; expiresAt: number } | { kind: 'unavailable'; reason: string };
+/**
+ * The pilot record for a review, with the same checks as executionAuthorization and no effect.
+ * An unreadable, invalid or foreign record is unavailable; it never gives limits or an expiry.
+ */
+export async function pilotView(root: string, dir: string, local: LocalRun, run: Run, now = Date.now()): Promise<PilotView> {
+  let saved: z.infer<typeof PilotRecord> | undefined;
+  try { saved = await savedPilot(dir); }
+  catch { return { kind: 'unavailable', reason: 'The pilot record cannot be read or is not valid.' }; }
+  if (!saved) return { kind: 'none' };
+  try { await assertPilotScope(root, dir, local, run, saved); }
+  catch { return { kind: 'unavailable', reason: 'The pilot record does not match this run, its decision or this release.' }; }
+  return { kind: saved.artifact.expiresAt <= now ? 'expired' : 'valid', budget: saved.artifact.budget, expiresAt: saved.artifact.expiresAt };
+}
 export async function executionAuthorization(root: string, dir: string, local: LocalRun, run: Run, ordinaryReady: boolean) {
   const saved = await savedPilot(dir);
   // A pilot's limits continue to apply even if ordinary acceptance arrives later.
-  if (saved) {
-    const actual = await pilotArtifact(root, dir, local, run, saved.artifact.expiresAt, saved.artifact.budget, saved.artifact.limitsDigest);
-    assertDecision(saved.decision, 'pilot', run.id, actual, run.approver);
-    if (digest(JSON.stringify(actual)) !== digest(JSON.stringify(saved.artifact)) || saved.decision.decidedAt >= actual.expiresAt) throw new Error('pilot authorization scope changed');
-  } else if (!ordinaryReady) throw new Error(`Pilot authorization required: aegean authorize-pilot --run ${run.id}; ordinary acceptance is pending`);
+  if (saved) await assertPilotScope(root, dir, local, run, saved);
+  else if (!ordinaryReady) throw new Error(`Pilot authorization required: aegean authorize-pilot --run ${run.id}; ordinary acceptance is pending`);
   const budget = saved?.artifact.budget ?? defaultBudget;
   const usage = await budgetStatus(dir);
   const remainingMs = remainingExecution(run, budget, usage.activeMs, Date.now(), saved?.artifact.expiresAt);

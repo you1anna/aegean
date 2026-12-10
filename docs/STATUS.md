@@ -12,7 +12,7 @@ This summary separates source behaviour from live evidence. Dated entries below 
 | --- | --- | --- |
 | Request from an idea | An operator approved a brief and saved it as a private request in one live trial. | [Pilot note](PILOT-NOTES.md#idea-pass-01--pilot-project--8-december-2026). |
 | Review of a saved request | Synthetic terminal checks covered both stopping after review and preparing a run. A live trial of these choices remains open. | [Recorded checks](#saved-request-review-at-7274dd9) and [operations](OPERATIONS.md#review-a-saved-request). |
-| Specification review | Real drafts reached human review on the primary host. | [Pilot notes](PILOT-NOTES.md). |
+| Specification review | Real drafts reached human review on the primary host. A read-only review page and a new summary screen have synthetic checks only. | [Pilot notes](PILOT-NOTES.md) and [recorded checks](#specification-review-page-on-a-branch). |
 | Build, verification and review | Synthetic tests exercise these stages. A complete live run through merge and archive remains outstanding. | [Test coverage](TESTING.md#what-the-tests-cover) and dated source results below. |
 | Isolation | The VM design replaces a host process boundary that failed containment. Each release needs native qualification. | [Execution boundaries](ARCHITECTURE.md#execution-boundaries) and [acceptance](ACCEPTANCE.md). |
 | Installed release | A source merge does not update either host. Inspect the installed identity before use. | [Source and installed versions](ENGINEERING.md#source-and-installed-versions). |
@@ -26,6 +26,24 @@ Expand the record for the result under review. Older installation and branch not
 
 <details>
 <summary>Source checks, host observations and trial history</summary>
+
+## Specification review page on a branch
+
+On 10 December 2026 the operator found the specification review screen of the guide unclear.
+A branch adds a read-only review page and a new summary screen. The summary and the page read the committed files of the recorded revision,
+and each checks the recorded specification digest first. The approval names the commit that the operator reviewed.
+[Review a drafted specification](OPERATIONS.md#review-a-drafted-specification) describes the result.
+
+Two independent code inspections gave the verdict REVISE. The first found 20 faults, and the branch corrects 17 of them in full or in part.
+The second found 14. The branch corrects the small items in scope; those corrections have tests but no independent inspection.
+The pull request lists the faults that exist on `main` and are not corrected here.
+
+After the corrections, all 378 tests passed: 352 TypeScript tests and 26 script tests. The new tests use hostile synthetic documents, synthetic Git worktrees and a scripted guide.
+Each of 39 new guards was removed in turn. A test failed for 38 of them. The remaining guard makes sure that the renderer consumes one line in each pass, and no input reaches it after the renderer marks unsafe characters.
+No test covers an edit and restore of `review-notes.md` while the approval prompt is built, or a Git read failure of the notes after a successful listing.
+
+A render of a private copy of one real draft matched its proposal and contract. No live run has used the page or the new screen.
+The next step is human review of the pull request. Only an operator review of a live draft can show whether the page is clear.
 
 ## Saved request review at `7274dd9`
 

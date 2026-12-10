@@ -324,7 +324,8 @@ aegean guide
 
 `aegean` without arguments at a terminal also starts the guide. The guide asks a question for each step.
 Select an answer with the arrow keys or a number, then press Enter. You do not copy a command or a run ID.
-If the guide cannot determine that the menu fits, it prints a numbered list. The last number below the list shows the current choice, including after a resize.
+If the menu does not fit on the screen, or if it contains a character with an uncertain width, the guide prints a numbered list.
+The last number below the list shows the current choice, including after a resize. A menu with long rows that fits keeps its highlight.
 The guide uses colour if the terminal supports it. To show plain text, set `NO_COLOR=1`.
 
 For a new request, the guide takes you through these steps.
@@ -339,34 +340,66 @@ For a new request, the guide takes you through these steps.
 5. After brief approval or saved request review, choose whether to prepare a run. Preparation creates or reuses a run without a model call.
 6. For a new run on a release that still needs acceptance, choose **Authorise a pilot for this run**.
    Review the [pilot limits](#configuration-files) before you confirm.
-7. Choose **Draft the specification**. When the Scout finishes, the guide shows the review summary and the specification folder.
-   Read the files. You can record edits, approve the specification or cancel the run.
+7. Choose **Draft the specification**. When the Scout finishes, the guide shows a summary of the recorded specification.
+   Review it, then approve it, record edits or cancel the run. [Review a drafted specification](#review-a-drafted-specification) gives the details.
 
 For each run, the guide shows the minutes that remain in the pilot authorisation. Below 15 minutes, this line is a warning.
+
+#### Review a drafted specification
+
+The summary comes from the committed specification of the recorded revision, not from files in the worktree.
+Before it shows the summary, the guide checks that the committed files match the recorded specification digest.
+The summary gives:
+
+- one line that states what will be built;
+- the number of requirements and the number of paths that the Builder may change;
+- each open question and each `NOT COVERED` need, with the reason that the Scout gave.
+
+Read each reason. A need that the request leaves for a later change is also listed. If you approve, you accept the specification as it is.
+If the draft has no `review-notes.md`, the summary states that its open questions and uncovered needs are unknown. Read the complete specification in that case.
+
+The guide offers four choices:
+
+| Choice | Result |
+| --- | --- |
+| **Review in the browser** | Aegean writes a read-only page for the recorded revision and opens it in your browser. The guide also prints the path of the page. |
+| **Approve this specification** | Aegean shows the request and the exact specification change. You type the confirmation. The approval names the revision that you reviewed. |
+| **More choices** | Read a file here, open the folder in your editor, record your edits, or cancel the run. |
+| **Stop here** | The guide stops. The run keeps its state. |
+
+The page shows these sections in order: what will be built, the numbered requirements, the paths that the Builder may change,
+the warnings, the usage and limits, and the stages after approval. The complete documents are folded at the end.
+The page has no script and loads nothing. It cannot change the run. [Read-only review page](#read-only-review-page) gives the file location.
+
+If a new revision is recorded after you read the summary, the guide shows the new summary before it offers **Approve this specification** again.
+If the guide cannot verify the recorded revision, it shows the reason and offers only **Try again**, **More choices** and **Stop here**.
+This also applies when the page cannot verify the revision.
+A project with `github-comments` approval does not get **Approve this specification** in the guide. That project approves by a comment on its pull request.
+The description of the draft pull request gives the exact comment. If the pilot authorisation expired, the guide offers only **Cancel this run** and **Stop here**, and the page names cancellation as the next step.
 
 The guide opens a specification file in your pager (`PAGER`, or `less`). Press `q` to close the file.
 The file list then shows the next file, and it marks each file that you opened.
 If the pager cannot start, the guide prints the file and waits for your answer.
 
+**Read a file here** shows the files in the worktree, with any edits that you have not recorded.
 To read the files in another editor, select "Show the file paths for my editor" in the file list.
 The guide shows the specification folder and the path of each file in the draft, with one path on each line.
 It names the files that the draft does not contain. In iTerm2, VS Code, WezTerm, Ghostty and kitty, each path is also a link to the file.
 Over SSH, the guide shows only the paths. If you change a file, select "Record my edits to the specification" before you approve.
 
-If the review notes contain an open question or a `NOT COVERED` need, the guide shows a warning that the draft is not complete.
-The approval choice shows the counts, and the guide asks one more question before the approval prompt.
-To remove an item, correct the specification, then remove the question or change the coverage entry in `review-notes.md`, and record the edit.
+To remove a warning, correct the specification, then remove the question or change the coverage entry in `review-notes.md`, and record the edit.
 
-The guide runs the same commands as the sections below, and it prints each command before the command runs.
+The guide runs the same commands as the sections below. It prints a command before it runs it, except for status reads and the review page.
 It adds no permission and replaces no check. You type each authorisation and approval confirmation yourself.
-After the specification approval, the first choice stops the guide. The later stages use the commands in this document.
+After the specification approval, the first choice is **Continue to the tests and the build**. In a later stage, **Stop here** is the first choice.
+The later stages use the commands in this document.
 
 The guide keeps private requests in `~/.local/state/aegean/requests/` and your last pilot limits in `~/.local/state/aegean/pilot-limits.json`.
 Press Ctrl-C to stop the guide. If you already prepared a run, open the guide again to continue it.
 The guide needs an interactive terminal. An agent must not operate it; a pipe or a script gets a failure and no effect.
 
 Synthetic checks cover menu navigation. The earlier guide reached specification review in a pilot. The [pilot notes](PILOT-NOTES.md) record subsequent trials.
-No real run used the pager, the file paths, the remaining-time line or the warning for a draft that is not complete.
+No real run used the pager, the file paths, the remaining-time line, the summary of a drafted specification or the review page.
 No path link was opened in a real terminal.
 
 ### Review a saved request
@@ -535,7 +568,27 @@ Verification fails if the candidate changes a path that the file does not allow.
 so check that the list includes the test files and the files that the project checks read or write. Edit the file before approval if the list is wrong.
 
 While the run is `spec-drafted`, `aegean status --run ID` gives a `review` field. It reads the open questions and the `NOT COVERED` entries from `review-notes.md` as the file is now.
-The `aegean approve` prompt states their counts after the specification change. Aegean does not refuse the approval; the decision stays with you.
+The `aegean approve` prompt reads the same entries from the recorded commit and states their counts after the specification change.
+Aegean does not refuse the approval; the decision stays with you.
+
+#### Read-only review page
+
+To read the recorded specification as one page, run:
+
+```sh
+aegean review-page --run ID --open
+```
+
+The command reads the committed files of the change folder at the recorded commit. It checks their digest against the recorded specification.
+If they differ, it writes no page and fails. It records nothing and makes no model call.
+It writes the page to `~/Library/Caches/aegean/review/` on macOS, or to `~/.cache/aegean/review/` on Linux, with access for your account only.
+Each recorded revision gets its own file. Without `--open`, the command writes the page and does not open it.
+`--open` uses the default browser on macOS only; on other systems, open the `path` from the result.
+The result also gives the `summary` that the guide shows. If only the page write fails, the result gives the summary and a `writeError` field.
+
+The limits on the page come from the pilot authorisation only if its record matches the run, its decision and the installed release.
+Otherwise the page shows the limits as unavailable. The page always shows the model calls and the active time that the run used.
+At a terminal, the command shows its result as text. To get the JSON result, add `--json` or send the output to a pipe.
 
 If a model answer does not have the required format, the run pauses and the call stays charged.
 The pause reason names the fault and the fields, for example `invalid response (fields: coverage)`. It never contains model text.
@@ -549,7 +602,13 @@ aegean approve --run ID
 aegean resume --run ID
 ```
 
+To make sure that the approval covers the revision that you reviewed, add `--expect-commit` with the full commit. The review page shows the complete command.
+`aegean status --run ID` also gives the commit in the `specCommit` field.
+The approval then refuses another revision before the prompt and again before it records the decision. The guide adds this option for you.
+
 The terminal decision binds the exact specification and configured human identity.
+The specification change in the prompt shows each document as text, also if a `.gitattributes` rule marks it as binary.
+Aegean shows a control or direction-changing character in the prompt as a visible marker, for example `⟨U+202E⟩`.
 Agents must not answer the confirmation prompt.
 Explicit `github-comments` policy retains exact published specification approval comments.
 Do not switch modes within a run.

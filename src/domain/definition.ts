@@ -1,6 +1,7 @@
 import { z, ZodError } from 'zod';
 import { caseRules } from './verifier-contract.js';
 import type { ProjectChecks } from './scout.js';
+import { UNSAFE_CHARACTER } from './visible-text.js';
 
 // Slice 1 of the guided specification: an idea, at most five questions and a short brief that becomes the request.
 // openspec/changes/guided-specification/slice-1-plan.md owns the behaviour. This module has no I/O.
@@ -12,10 +13,8 @@ export const DEFINITION_LIMITS = { maxModelCalls: 3, maxQuestions: 5, expiryMinu
 /** The usage-budget key of each call. Each key is used at most once in a definition. */
 export const CALL_KEYS = { questions: 'define-questions', brief: 'define-brief', revise: 'define-redraft' } as const;
 
-/** Line breaks, other control characters, line and paragraph separators, and bidirectional formatting characters. */
-const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
 /** True if the text can show in a terminal and in a Markdown line without a hidden or broken part. */
-export const displaySafe = (text: string): boolean => !UNSAFE.test(text);
+export const displaySafe = (text: string): boolean => !UNSAFE_CHARACTER.test(text);
 
 const SAFE = 'one line without control or bidirectional formatting characters';
 /** Model text is checked before the trim: a model field with a line break, also at its start or end, is not usable. */

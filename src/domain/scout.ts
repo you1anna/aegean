@@ -83,7 +83,20 @@ export function reviewSummary(draft: Draft): ReviewSummary {
  * the human answers a question or covers a need there, and each later reader sees the result.
  */
 export function parseReviewNotes(notes: string): ReviewSummary {
-  const section = (title: string) => (notes.split(/^## /m).find(part => part.startsWith(`${title}\n`)) ?? '').split('\n').filter(line => line.startsWith('- ')).map(line => line.slice(2).trim()).filter(Boolean);
+  // A CRLF line end reads as LF. The caller checks the digest of the original bytes first.
+  const text = notes.replace(/\r\n/g, '\n');
+  // An item starts with a -, * or + bullet. An indented line that follows it continues the item, so its reason stays with it.
+  const section = (title: string) => {
+    const items: string[] = [];
+    let open = false;
+    for (const line of (text.split(/^## /m).find(part => part.startsWith(`${title}\n`)) ?? '').split('\n')) {
+      const bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
+      if (bullet) { items.push(bullet[1]!.trim()); open = true; }
+      else if (open && /^\s+\S/.test(line)) items[items.length - 1] = `${items[items.length - 1]} ${line.trim()}`.trim();
+      else open = false;
+    }
+    return items.filter(Boolean);
+  };
   return { projectRulesThatLimitedTheRequest: section(SECTIONS.constraints), openQuestions: section(SECTIONS.openQuestions), notCovered: uncovered(section(SECTIONS.coverage)) };
 }
 
@@ -93,6 +106,29 @@ export function reviewFlags(review: ReviewSummary): string | undefined {
   const parts = [...count(review.openQuestions, 'open question', 'open questions'), ...count(review.notCovered, 'request need not covered', 'request needs not covered')];
   return parts.length ? parts.join(', ') : undefined;
 }
+
+/** A group of review warnings with one heading. Each item is the Scout's own line, with its reason. */
+export interface ReviewWarning { heading: string; items: string[] }
+/** The open questions and uncovered needs, with their reasons. The review page and the guide show these groups. */
+export function reviewWarnings(review: ReviewSummary): ReviewWarning[] {
+  return [
+    { heading: 'Open questions that you must answer', items: review.openQuestions },
+    { heading: 'Request needs that the draft does not cover', items: review.notCovered },
+  ].filter(group => group.items.length);
+}
+/**
+ * The advice for a draft with open questions or uncovered needs; nothing for a complete draft.
+ * The review page, the guide and the typed approval use these words.
+ */
+export function reviewAdvice(review: ReviewSummary): string | undefined {
+  const flags = reviewFlags(review);
+  return flags && `The Scout reports ${flags}. Check each reason. If you approve, you accept the specification as it is.`;
+}
+
+/** A draft without review notes: its open questions and uncovered needs are unknown, not absent. */
+export const MISSING_NOTES = `The draft has no ${REVIEW_NOTES}. Its open questions and uncovered needs are unknown.`;
+export const MISSING_NOTES_WARNING: ReviewWarning = { heading: 'The review notes are missing', items: [MISSING_NOTES] };
+export const MISSING_NOTES_ADVICE = 'Read the complete specification before you approve. If you approve, you accept the specification as it is.';
 
 /** Names the fault class and field names only; model text never enters a run record. */
 export function responseFault(error: unknown): string {
