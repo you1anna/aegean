@@ -375,7 +375,7 @@ If a new revision is recorded after you read the summary, the guide shows the ne
 If the guide cannot verify the recorded revision, it shows the reason and offers only **Try again**, **More choices** and **Stop here**.
 This also applies when the page cannot verify the revision.
 A project with `github-comments` approval does not get **Approve this specification** in the guide. That project approves by a comment on its pull request.
-The description of the draft pull request gives the exact comment. If the pilot authorisation expired, the page and the guide offer only cancellation.
+The description of the draft pull request gives the exact comment. If the pilot authorisation expired, the guide offers only **Cancel this run** and **Stop here**, and the page names cancellation as the next step.
 
 The guide opens a specification file in your pager (`PAGER`, or `less`). Press `q` to close the file.
 The file list then shows the next file, and it marks each file that you opened.
