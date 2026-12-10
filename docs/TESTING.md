@@ -28,7 +28,7 @@ npm test
 The full suite runs four TypeScript test files at a time, then the script tests.
 Each test file runs in its own process, and the tests in one file run in order.
 Each TypeScript test has a five-minute limit. [CI](../.github/workflows/checks.yml) owns the job deadline; local runs have no aggregate deadline.
-Fixtures have their own subprocess limits and cleanup. Before the coordinator fixture removes its folder, cleanup stops each interactive CLI that it started and each process whose command names the fixture, for example a synthetic provider.
+Fixtures have their own subprocess limits and cleanup. Before the coordinator fixture removes its folder, cleanup stops each interactive CLI that it started.
 A test must not share a fixed path, a port or the operator's HOME with another test file.
 If a test fails only in the full suite, run its file alone with `--test-concurrency=1` (see [fast local feedback](#fast-local-feedback)) before you change the test.
 
@@ -92,7 +92,7 @@ Use `/usr/bin/time -p npm test` to compare elapsed and CPU time when a test chan
 
 ### Git configuration in fixtures
 
-Test files that run Git outside the coordinator fixture use [`test/helpers/git-config.ts`](../test/helpers/git-config.ts) to exclude user and system Git configuration. Examples are the Builder-import, routing, ledger, ownership, verifier and adapter tests. The coordinator fixture gives each CLI a private HOME instead.
+Test files that run Git outside the coordinator fixture use [`test/helpers/git-config.ts`](../test/helpers/git-config.ts) to exclude user and system Git configuration. Examples are the Builder-import, routing, ledger, ownership, verifier, adapter and provenance tests. The helper also clears Git variables that select another repository or index, for example `GIT_INDEX_FILE` from a Git hook. The coordinator fixture gives each CLI a private HOME instead.
 The helper restores the environment after each file. Use it only with serial files and Node's default process isolation.
 Repository-local configuration stays visible to the production safety checks.
 

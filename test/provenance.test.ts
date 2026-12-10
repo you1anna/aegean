@@ -6,6 +6,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checked } from '../src/adapters/process.js';
+import { isolateGitConfig } from './helpers/git-config.js';
+
+isolateGitConfig();
 
 test('provenance rejects dirty sources and installer rebuilds from the recorded commit, excluding stale dist', async () => {
   const root=await mkdtemp(join(tmpdir(),'aegean-provenance-test-')); const repo=join(root,'source'); const user=join(root,'user'); const bin=join(root,'bin');

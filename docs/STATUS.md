@@ -37,9 +37,9 @@ A code review of the coordinator looked for duplicate facts, slow checks and sca
 - [Pin tests](../test/behaviour-pins.test.ts) hold the complete container arguments, the volume creation call and the request size refusals. They passed on the commit before the change and pass unchanged after it.
 - `npm test` now runs four TypeScript test files at a time. On one 10-core development machine, the complete command took 1,001 s with one file at a time and 456 s with four (one measurement each, no other heavy work).
 - Test faults that could appear under parallel load are corrected:
-  - A fixture could be removed while its CLI or a synthetic provider still ran.
+  - A fixture could be removed while its CLI still ran. A synthetic provider can still outlive a CLI that a test kills on purpose. The test stops the providers whose process IDs it recorded.
   - The `auth status` and `project check` output tests read the operator's real login state or host settings.
-  - Four test files ran Git with the operator's global configuration, so a signing rule or a hooks path could change their result.
+  - Five test files ran Git with the operator's global configuration, so a signing rule, a hooks path or an excludes file could change their result. An inherited `GIT_INDEX_FILE` could also point their commands at another index.
 
 The review found these risks and did not change them:
 
