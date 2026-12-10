@@ -25,9 +25,12 @@ npm run check
 npm test
 ```
 
-The full suite runs TypeScript tests one file at a time, then script tests.
+The full suite runs four TypeScript test files at a time, then the script tests.
+Each test file runs in its own process, and the tests in one file run in order.
 Each TypeScript test has a five-minute limit. [CI](../.github/workflows/checks.yml) owns the job deadline; local runs have no aggregate deadline.
-Fixtures have their own subprocess limits and cleanup.
+Fixtures have their own subprocess limits and cleanup. Fixture cleanup stops each interactive CLI that the fixture started before it removes the fixture.
+A test must not share a fixed path, a port or the operator's HOME with another test file.
+If a test fails only in the full suite, run its file alone with `--test-concurrency=1` (see [fast local feedback](#fast-local-feedback)) before you change the test.
 
 Record the commands, exit status and duration. If a test fails, inspect and repeat the affected check before another full run.
 Do not repeat a passing full suite against unchanged source without a reason.
