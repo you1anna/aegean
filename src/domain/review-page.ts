@@ -147,12 +147,14 @@ export function buildLine(model: Pick<ReviewModel, 'title' | 'outcome'>): string
 }
 
 /** What happens after approval. The approval instruction follows the frozen approval mode. */
-export function nextStages(model: Pick<ReviewModel, 'approvalMode' | 'run' | 'specCommit'>): string[] {
+export function nextStages(model: Pick<ReviewModel, 'approvalMode' | 'run' | 'specCommit'> & Partial<Pick<ReviewModel, 'limits'>>): string[] {
+  // An expired pilot cannot be replaced, so the stages below do not apply to this run.
+  if (model.limits?.kind === 'expired') return ['The pilot authorisation of this run expired, so this run cannot continue. Cancel it. A new run needs a new request preparation and a new pilot authorisation.'];
   return [
     model.approvalMode === 'local'
       // The commit binds the approval to this page: a later revision is refused before the prompt.
       ? `Approve in the terminal: choose Approve in the guide, or run aegean approve --run ${model.run} --expect-commit ${model.specCommit}. Aegean shows the request and the exact change, and you type the confirmation yourself.`
-      : 'This project approves the specification by a comment on its pull request, not in the guide. The operations guide gives the procedure. This page names no command for this mode.',
+      : 'This project approves the specification by a comment on its pull request, not in the guide. The description of the draft pull request gives the exact comment. This page names no command for this mode.',
     'Continue the run. The test writer turns the requirements into hidden test cases. It does not see the code.',
     'Aegean runs the hidden cases on the base revision. The build runs only if the base fails at least one protected case.',
     'The Builder changes only the files in the list above. The verifier runs the project checks and the hidden cases, and a reviewer checks the change.',
@@ -176,8 +178,9 @@ function inline(text: string): string {
 const cells = (row: string) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim());
 const LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 // A separator row is complete: each cell holds only dashes and colons. Any other row stays visible as text.
-const SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
-const tableStart = (lines: string[], i: number) => lines[i]!.trimStart().startsWith('|') && SEPARATOR.test(lines[i + 1] ?? '');
+// Each cell is checked alone, so the time is linear in the length of the row.
+const separator = (line: string | undefined) => line !== undefined && line.includes('-') && cells(line).every(cell => /^:?-{3,}:?$/.test(cell));
+const tableStart = (lines: string[], i: number) => lines[i]!.trimStart().startsWith('|') && separator(lines[i + 1]);
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 
 /**
@@ -208,8 +211,9 @@ export function renderMarkdown(text: string): string {
       continue;
     }
     if (LIST_ITEM.test(line)) {
-      const ordered = /^\s*\d/.test(line), items: string[] = [];
-      while (i < lines.length && lines[i]!.trim()) {
+      const ordered = /^\s*\d/.test(line), items: string[] = [], start = i;
+      // A list ends at a blank line or at the start of another block, for example a fenced example.
+      while (i < lines.length && lines[i]!.trim() && (i === start || !(FENCE.test(lines[i]!) || /^#{1,6}\s/.test(lines[i]!) || tableStart(lines, i)))) {
         const item = LIST_ITEM.exec(lines[i]!);
         if (item) items.push(`<li${item[1]!.length >= 2 ? ' class="nested"' : ''}>${inline(item[3]!)}`);
         else if (items.length) items[items.length - 1] += ` ${inline(lines[i]!.trim())}`;

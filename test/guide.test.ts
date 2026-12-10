@@ -1047,7 +1047,7 @@ test('a project with comment approval gets no terminal approval and is told wher
     draftedRun(args => args[0] === 'review-page' ? reviewResult({ approvalMode: 'github-comments' }) : new Error('unexpected'), () => ({ specCommit: commit })));
   try {
     assert.deepEqual(offered, ['browser', 'more', 'stop']);
-    assert.match(h.text(), /This project approves the specification by a comment on its pull request, not in the guide\./);
+    assert.match(h.text(), /This project approves the specification by a comment on its pull request, not in the guide\. The description of the draft pull request gives the exact comment\./);
   } finally { await h.cleanup(); }
 });
 
@@ -1065,4 +1065,22 @@ test('a changed specification digest with the same commit removes the summary an
     assert.deepEqual(offered, [['browser', 'approve', 'more', 'stop'], ['again', 'more', 'stop']]);
     assert.match(h.text(), /The specification changed after the summary that you saw\./);
   } finally { await h.cleanup(); }
+});
+
+test('the page result and a changed pilot record give the guide the newest verified limits', async () => {
+  const offered: string[][] = [];
+  const pick = (value: string) => (choices: Choice<string>[]) => { offered.push(values(choices)); return value; };
+  const valid = { kind: 'pilot' as const, budget: defaultBudget, expiresAt: 2_000_000 }, expired = { kind: 'expired' as const, budget: defaultBudget, expiresAt: 500 };
+  // The page reports an expired pilot that the first summary did not have.
+  const browser = await harness([id, pick('browser'), pick('stop')], draftedRun(args => args[0] !== 'review-page' ? new Error('unexpected')
+    : reviewResult({ limits: args.includes('--open') ? expired : valid }), () => ({ specCommit: commit })), { now: 1000 });
+  try { assert.deepEqual(offered.splice(0), [['browser', 'approve', 'more', 'stop'], ['cancel', 'stop']]); } finally { await browser.cleanup(); }
+  // A new pilot record makes the guide read the verified limits again.
+  let reads = 0, pilotReads = 0;
+  const changed = await harness([id, pick('more'), 'back', pick('stop')], draftedRun(args => args[0] !== 'review-page' ? new Error('unexpected')
+    : reviewResult({ limits: ++reads === 1 ? valid : expired }), () => ({ specCommit: commit, pilot: { expiresAt: new Date(++pilotReads === 1 ? 2_000_000 : 500).toISOString() } })), { now: 1000 });
+  try {
+    assert.deepEqual(offered, [['browser', 'approve', 'more', 'stop'], ['cancel', 'stop']]);
+    assert.equal(changed.commands().filter(command => command === `review-page --run ${id}`).length, 2);
+  } finally { await changed.cleanup(); }
 });

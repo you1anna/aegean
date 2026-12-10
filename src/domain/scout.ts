@@ -85,7 +85,18 @@ export function reviewSummary(draft: Draft): ReviewSummary {
 export function parseReviewNotes(notes: string): ReviewSummary {
   // A CRLF line end reads as LF. The caller checks the digest of the original bytes first.
   const text = notes.replace(/\r\n/g, '\n');
-  const section = (title: string) => (text.split(/^## /m).find(part => part.startsWith(`${title}\n`)) ?? '').split('\n').filter(line => line.startsWith('- ')).map(line => line.slice(2).trim()).filter(Boolean);
+  // An item starts with a -, * or + bullet. An indented line that follows it continues the item, so its reason stays with it.
+  const section = (title: string) => {
+    const items: string[] = [];
+    let open = false;
+    for (const line of (text.split(/^## /m).find(part => part.startsWith(`${title}\n`)) ?? '').split('\n')) {
+      const bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
+      if (bullet) { items.push(bullet[1]!.trim()); open = true; }
+      else if (open && /^\s+\S/.test(line)) items[items.length - 1] = `${items[items.length - 1]} ${line.trim()}`.trim();
+      else open = false;
+    }
+    return items.filter(Boolean);
+  };
   return { projectRulesThatLimitedTheRequest: section(SECTIONS.constraints), openQuestions: section(SECTIONS.openQuestions), notCovered: uncovered(section(SECTIONS.coverage)) };
 }
 

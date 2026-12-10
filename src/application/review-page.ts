@@ -29,6 +29,7 @@ const EDGES: Edges = { write: writeReviewFile, open: openReviewFile, now: Date.n
  */
 export async function reviewSpecification(root: string, id: string, openPage: boolean, signal: AbortSignal, edges: Edges = EDGES): Promise<ReviewPageResult> {
   if (!RUN_ID.test(id)) throw new Error('invalid run identifier');
+  signal.throwIfAborted();
   const host = await hostConfig();
   const run = (await new GitLedger(host.controlRemote).read()).runs[id];
   if (!run) throw new Error('unknown run');

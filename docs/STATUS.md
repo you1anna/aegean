@@ -34,9 +34,12 @@ A branch adds a read-only review page and a new summary screen. The summary and 
 and each checks the recorded specification digest first. The approval names the commit that the operator reviewed.
 [Review a drafted specification](OPERATIONS.md#review-a-drafted-specification) describes the result.
 
-An independent code inspection found 20 faults. The branch corrects 17 of them, in full or in part, and records the other 3 as deferred.
-After the corrections, all 372 tests passed: 346 TypeScript tests and 26 script tests. The new tests use hostile synthetic documents, synthetic Git worktrees and a scripted guide.
-Each of 31 new guards was removed in turn. A test failed for 30 of them. The remaining guard makes sure that the renderer consumes one line in each pass, and no input reaches it after the renderer marks unsafe characters.
+Two independent code inspections gave the verdict REVISE. The first found 20 faults, and the branch corrects 17 of them in full or in part.
+The second found 14. The branch corrects the small items in scope; those corrections have tests but no independent inspection.
+The pull request lists the faults that exist on `main` and are not corrected here.
+
+After the corrections, all 378 tests passed: 352 TypeScript tests and 26 script tests. The new tests use hostile synthetic documents, synthetic Git worktrees and a scripted guide.
+Each of 39 new guards was removed in turn. A test failed for 38 of them. The remaining guard makes sure that the renderer consumes one line in each pass, and no input reaches it after the renderer marks unsafe characters.
 No test covers an edit and restore of `review-notes.md` while the approval prompt is built, or a Git read failure of the notes after a successful listing.
 
 A render of a private copy of one real draft matched its proposal and contract. No live run has used the page or the new screen.

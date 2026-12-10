@@ -34,7 +34,8 @@ type Artifact = LocalDecisionArtifact | PilotArtifact;
  */
 async function committedAdvice(local: LocalRun, run: Run, signal: AbortSignal): Promise<string | undefined> {
   const path = `openspec/changes/${run.id}/${REVIEW_NOTES}`, options = { cwd: local.worktree, signal };
-  if (!await candidateGitChecked(['ls-tree', '--name-only', run.specCommit!, '--', path], options)) return MISSING_NOTES;
+  // Only a regular file counts as notes. A folder or a link at that path gives missing notes, as on the review page.
+  if (!/^100(?:644|755) blob [0-9a-f]{40}\t/.test(await candidateGitChecked(['ls-tree', run.specCommit!, '--', path], options))) return MISSING_NOTES;
   const advice = reviewAdvice(parseReviewNotes(await candidateGitChecked(['show', `${run.specCommit}:${path}`], { ...options, maxBytes: 200_000 })));
   return advice && `${advice} The reasons are in ${REVIEW_NOTES} in the changes above.`;
 }

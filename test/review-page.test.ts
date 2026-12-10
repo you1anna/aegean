@@ -143,7 +143,10 @@ test('the approval instruction follows the approval mode; comment mode names no 
   assert.match(local[0]!, new RegExp(`aegean approve --run ${run} --expect-commit ${specCommit}\\. Aegean shows the request and the exact change, and you type the confirmation yourself\\.`));
   assert.match(local.join('\n'), /The build runs only if the base fails at least one protected case\./);
   const comments = nextStages({ approvalMode: 'github-comments', run, specCommit });
-  assert.match(comments[0]!, /approves the specification by a comment on its pull request, not in the guide\. The operations guide gives the procedure\./);
+  assert.match(comments[0]!, /approves the specification by a comment on its pull request, not in the guide\. The description of the draft pull request gives the exact comment\./);
+  // An expired pilot cannot be replaced: the page names cancellation, not approval.
+  const expired = nextStages({ approvalMode: 'local', run, specCommit, limits: { kind: 'expired', budget: defaultBudget, expiresAt: 0 } });
+  assert.deepEqual(expired, ['The pilot authorisation of this run expired, so this run cannot continue. Cancel it. A new run needs a new request preparation and a new pilot authorisation.']);
   const html = reviewPage(reviewModel(documents(), { ...facts, approvalMode: 'github-comments' }), documents(), facts.now);
   assert.doesNotMatch(html, /aegean approve|aegean resume/);
 });
@@ -174,7 +177,7 @@ test('review notes with CRLF line ends give the same summary as LF; the shared w
 test('the renderer ends on a line separator in a heading, and each rule consumes input', () => {
   // A child process with a time limit: a renderer that does not end fails this test instead of the test run.
   const module = new URL('../src/domain/review-page.js', import.meta.url).href;
-  const text = '# a b\n## c d\n###### e \n####### seven\nplain text\n';
+  const text = '# a\u2028b\n## c\u2029d\n###### e\u2028\n####### seven\nplain\u2028text\n';
   const script = `const m = await import(${JSON.stringify(module)}); process.stdout.write(m.renderMarkdown(${JSON.stringify(text)}) + String.fromCharCode(10) + m.reviewPage(m.reviewModel({ 'proposal.md': ${JSON.stringify(text)} }, ${JSON.stringify({ ...facts, limits: { kind: 'policy', budget: defaultBudget } })}), {}, 0).length);`;
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { timeout: 20_000, encoding: 'utf8' });
   assert.equal(result.signal, null, 'the renderer did not end'); assert.equal(result.status, 0, result.stderr);
@@ -208,4 +211,23 @@ test('the line of what will be built falls back to the outcome when the title sa
   assert.equal(buildLine({ title: 'Print ok', outcome: { text: 'x' } }), 'Print ok');
   for (const title of ['not stated', 'Proposal', 'change']) assert.equal(buildLine({ title, outcome: { text: 'The CLI prints ok. Then it ends.' } }), 'The CLI prints ok.');
   assert.equal(buildLine({ title: 'not stated', outcome: { text: 'not stated' } }), 'not stated');
+});
+
+test('a malformed separator with long runs of spaces renders in bounded time', () => {
+  const module = new URL('../src/domain/review-page.js', import.meta.url).href;
+  const text = `| a |\n|${' '.repeat(5)}---${' '.repeat(200_000)}x\n`;
+  const script = `const m = await import(${JSON.stringify(module)}); process.stdout.write(String(m.renderMarkdown(${JSON.stringify(text)}).length));`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { timeout: 10_000, encoding: 'utf8' });
+  assert.equal(result.signal, null, 'the renderer did not end in time'); assert.equal(result.status, 0, result.stderr);
+});
+
+test('a list ends where a fenced example starts, and the example keeps its spaces', () => {
+  assert.equal(renderMarkdown('- item\n```\n  out  put\n```\n'), '<ul><li>item</li></ul>\n<pre><code>  out  put</code></pre>');
+  assert.match(renderMarkdown('- item\n## Next\n'), /<ul><li>item<\/li><\/ul>\n<h4>Next<\/h4>/);
+});
+
+test('review notes accept each list bullet, and an indented line stays with its item', () => {
+  const review = parseReviewNotes('# Review notes\n\n## Open questions\n\n* Which format?\n  Recommendation: text.\n+ Which order?\n\n## Request coverage\n\n- Queue: NOT COVERED,\n  because the request leaves it for later.\n');
+  assert.deepEqual(review.openQuestions, ['Which format? Recommendation: text.', 'Which order?']);
+  assert.deepEqual(review.notCovered, ['Queue: NOT COVERED, because the request leaves it for later.']);
 });

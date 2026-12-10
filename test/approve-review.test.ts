@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fixture } from './helpers/coordinator.js';
@@ -72,6 +72,19 @@ test('a draft without review notes says that its warnings are unknown, on the pa
   try {
     ok(await f.start());
     await rm(join((await f.local()).worktree, 'openspec/changes', (await f.current()).id, 'review-notes.md')); ok(await f.resume());
+    const page = await f.cli(['review-page', '--run', (await f.current()).id, '--json']); ok(page);
+    assert.deepEqual(JSON.parse(page.stdout).summary.warnings, [{ heading: 'The review notes are missing', items: [MISSING_NOTES] }]);
+    const check = `if (!summary.includes(${JSON.stringify(MISSING_NOTES)})) throw new Error('no missing-notes warning: ' + summary.slice(-400));`;
+    ok(await decision(f, { expectCommit: (await f.current()).specCommit }, check));
+  } finally { await f.cleanup(); }
+});
+
+test('a folder at the review notes path counts as missing notes on the page and in the typed approval', async () => {
+  const f = await fixture({ approvalMode: 'local' });
+  try {
+    ok(await f.start());
+    const notes = join((await f.local()).worktree, 'openspec/changes', (await f.current()).id, 'review-notes.md');
+    await rm(notes); await mkdir(notes); await writeFile(join(notes, 'inner.md'), '## Open questions\n'); ok(await f.resume());
     const page = await f.cli(['review-page', '--run', (await f.current()).id, '--json']); ok(page);
     assert.deepEqual(JSON.parse(page.stdout).summary.warnings, [{ heading: 'The review notes are missing', items: [MISSING_NOTES] }]);
     const check = `if (!summary.includes(${JSON.stringify(MISSING_NOTES)})) throw new Error('no missing-notes warning: ' + summary.slice(-400));`;

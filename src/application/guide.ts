@@ -308,7 +308,7 @@ function describeDraft(g: Guide, reviewed: Reviewed | undefined, complete: boole
   }
   if (s.advice) g.ui.note(s.advice);
   g.ui.note('Choose "Review in the browser" to read the complete specification. The page is read-only.');
-  if (s.approvalMode !== 'local') g.ui.note('This project approves the specification by a comment on its pull request, not in the guide. The operations guide gives the procedure.');
+  if (s.approvalMode !== 'local') g.ui.note('This project approves the specification by a comment on its pull request, not in the guide. The description of the draft pull request gives the exact comment.');
 }
 
 /** Shows the run. The complete text appears once for each state and specification revision; later it is short. */
@@ -392,7 +392,7 @@ async function openPage(g: Guide, id: string): Promise<ReviewPageResult | undefi
 }
 
 async function runLoop(g: Guide, id: string, readiness: Readiness): Promise<void> {
-  let described: string | undefined, reviewed: Reviewed | undefined;
+  let described: string | undefined, reviewed: Reviewed | undefined, reviewedPilot: string | undefined;
   for (;;) {
     const status = await command<RunStatus>(g, ['status', '--run', id], { label: 'Read the run', echo: false });
     if (!status || status.error) { if (status?.error) g.ui.bad(`${status.error}: ${id}`); await retry(g); continue; }
@@ -400,12 +400,14 @@ async function runLoop(g: Guide, id: string, readiness: Readiness): Promise<void
     if (status.state !== 'spec-drafted') reviewed = undefined;
     else {
       // Keep the summary that the operator saw until the recorded revision or its digest changes.
+      // A change of the pilot record reads the verified limits again. The status field only starts the read; it is never a source.
+      const pilot = JSON.stringify(status.pilot ?? null);
       if (reviewed && (reviewed.specCommit !== status.specCommit || reviewed.summary.digest !== status.spec)) {
         g.ui.warn('The specification changed after the summary that you saw. Read the new summary before you approve.');
         reviewed = undefined;
-      }
+      } else if (reviewed && reviewedPilot !== pilot) reviewed = undefined;
       if (!reviewed) {
-        reviewed = await readSummary(g, id);
+        reviewed = await readSummary(g, id); reviewedPilot = pilot;
         // A revision recorded between the two reads. The operator chooses Try again; the guide never loops by itself.
         if (reviewed && (reviewed.specCommit !== status.specCommit || reviewed.summary.digest !== status.spec)) {
           g.ui.warn('The specification changed while the guide read it. Choose "Try again" to read the new revision.');
@@ -436,7 +438,7 @@ async function runLoop(g: Guide, id: string, readiness: Readiness): Promise<void
       if (!opened || opened.specCommit !== reviewed?.specCommit || opened.digest !== reviewed.summary.digest) {
         if (reviewed) g.ui.warn('The guide could not confirm the revision that you saw. It reads the specification again.');
         reviewed = undefined;
-      }
+      } else reviewed = { specCommit: opened.specCommit, summary: opened.summary }; // The page has the newest verified limits.
     }
     if (action === 'draft' || action === 'record' || action === 'continue') {
       const label = action === 'draft' ? 'The Scout drafts the specification' : action === 'record' ? 'Record the specification' : 'Continue the run';
