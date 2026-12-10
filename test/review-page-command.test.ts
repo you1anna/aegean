@@ -10,6 +10,16 @@ import { toJson } from '../src/application/cli-output.js';
 import { UNSAFE_CHARACTER } from '../src/domain/visible-text.js';
 
 const ok = (result: { code: number; stderr: string }) => assert.equal(result.code, 0, result.stderr);
+/**
+ * Runs code in this process with the whole fixture environment, including GIT_CONFIG_NOSYSTEM, then restores it.
+ * A variable that was not set stays unset: assigning undefined would set the text "undefined".
+ */
+async function withEnvironment<T>(env: Record<string, string>, body: () => Promise<T>): Promise<T> {
+  const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  try { return await body(); }
+  finally { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+}
 const cacheBase = (home: string) => join(home, process.platform === 'darwin' ? 'Library/Caches' : '.cache');
 /** Each entry below a tree with its size, mode and modification time. */
 async function listing(root: string): Promise<string> {
@@ -90,10 +100,9 @@ test('a linked cache folder is refused, but the verified summary still returns; 
 
 test('Ctrl-C during generation opens no browser and writes no page', async () => {
   const f = await fixture({ approvalMode: 'local' });
-  const saved = { HOME: process.env.HOME, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR };
   try {
     ok(await f.start()); const run = await f.current();
-    Object.assign(process.env, { HOME: f.env.HOME, PATH: f.env.PATH, TMPDIR: f.env.TMPDIR });
+    await withEnvironment(f.env, async () => {
     const calls: string[] = [];
     const edges = { now: Date.now, write: async (...args: Parameters<typeof writeReviewFile>) => { calls.push('write'); return writeReviewFile(...args); }, open: async () => { calls.push('open'); return true; } };
     await assert.rejects(reviewSpecification(f.root, run.id, true, AbortSignal.abort(), edges), { name: 'AbortError' });
@@ -104,7 +113,8 @@ test('Ctrl-C during generation opens no browser and writes no page', async () =>
     assert.deepEqual(calls, ['write'], 'the opener never runs after an interruption');
     const opened = await reviewSpecification(f.root, run.id, true, new AbortController().signal, edges);
     assert.equal(opened.opened, true); assert.deepEqual(calls, ['write', 'write', 'open']);
-  } finally { Object.assign(process.env, saved); await f.cleanup(); }
+    });
+  } finally { await f.cleanup(); }
 });
 
 test('the page folder is private and outside protected trees; an opener failure gives false', async () => {
@@ -145,10 +155,12 @@ test('the committed read keeps only the documents that the caller selects; the d
   try {
     ok(await f.start()); const run = await f.current(); const local = await f.local();
     const path = `openspec/changes/${run.id}`;
-    const all = await committedSpecFiles(local.worktree, run.specCommit!, path);
-    assert.deepEqual(Object.keys(all.files), []); assert.ok(all.names.includes('proposal.md')); assert.equal(all.digest, run.spec);
-    assert.equal(await committedSpecDigest(local.worktree, run.specCommit!, path), run.spec);
-    const some = await committedSpecFiles(local.worktree, run.specCommit!, path, undefined, name => name === 'proposal.md');
-    assert.deepEqual(Object.keys(some.files), ['proposal.md']); assert.equal(some.digest, run.spec);
+    await withEnvironment(f.env, async () => {
+      const all = await committedSpecFiles(local.worktree, run.specCommit!, path);
+      assert.deepEqual(Object.keys(all.files), []); assert.ok(all.names.includes('proposal.md')); assert.equal(all.digest, run.spec);
+      assert.equal(await committedSpecDigest(local.worktree, run.specCommit!, path), run.spec);
+      const some = await committedSpecFiles(local.worktree, run.specCommit!, path, undefined, name => name === 'proposal.md');
+      assert.deepEqual(Object.keys(some.files), ['proposal.md']); assert.equal(some.digest, run.spec);
+    });
   } finally { await f.cleanup(); }
 });

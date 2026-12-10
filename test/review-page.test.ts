@@ -215,10 +215,11 @@ test('the line of what will be built falls back to the outcome when the title sa
 
 test('a malformed separator with long runs of spaces renders in bounded time', () => {
   const module = new URL('../src/domain/review-page.js', import.meta.url).href;
-  const text = `| a |\n|${' '.repeat(5)}---${' '.repeat(200_000)}x\n`;
-  const script = `const m = await import(${JSON.stringify(module)}); process.stdout.write(String(m.renderMarkdown(${JSON.stringify(text)}).length));`;
+  // The child builds the long row itself: Linux refuses one argument longer than 128 KB.
+  const script = `const m = await import(${JSON.stringify(module)}); const text = '| a |\\n|' + ' '.repeat(5) + '---' + ' '.repeat(200000) + 'x\\n'; process.stdout.write(String(m.renderMarkdown(text).length));`;
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { timeout: 10_000, encoding: 'utf8' });
-  assert.equal(result.signal, null, 'the renderer did not end in time'); assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.error, undefined); assert.equal(result.signal, null, 'the renderer did not end in time'); assert.equal(result.status, 0, result.stderr);
+  assert.ok(Number(result.stdout) > 200_000, 'the row stays visible as text');
 });
 
 test('a list ends where a fenced example starts, and the example keeps its spaces', () => {
