@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import type { Readable, Writable } from 'node:stream';
 import { GuideStop, type Choice, type GuideUi, type TextOptions } from '../domain/guide.js';
 import { brandLines } from './brand.js';
+import { unsafeCharacters } from '../domain/visible-text.js';
 
 type Input = Readable & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
 type Output = Writable & { isTTY?: boolean; columns?: number; rows?: number };
@@ -16,15 +17,12 @@ const rowWidth = (output: Output) => Math.max(1, (output.columns || 80) - 1);
 interface Key { name?: string; ctrl?: boolean; sequence?: string }
 type Colour = Parameters<typeof styleText>[0];
 
-// C0 and C1 controls except the line feed, and the Unicode bidirectional overrides that can disguise text.
-const CONTROLS = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F‪-‮⁦-⁩]/g;
-
 /**
  * Removes terminal control sequences and control characters. Results contain text from processes, repositories
  * and models, which must not move the cursor, clear the screen, change the window title or hide a link.
  */
 export function clean(text: string, multiline = false): string {
-  const safe = stripVTControlCharacters(text).replace(/\r\n?/g, '\n').replaceAll('\t', '  ').replace(CONTROLS, '');
+  const safe = stripVTControlCharacters(text).replace(/\r\n?/g, '\n').replaceAll('\t', '  ').replace(unsafeCharacters(), character => character === '\n' ? character : '');
   return multiline ? safe : safe.replace(/\s*\n\s*/g, ' ');
 }
 

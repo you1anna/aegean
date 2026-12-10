@@ -83,7 +83,9 @@ export function reviewSummary(draft: Draft): ReviewSummary {
  * the human answers a question or covers a need there, and each later reader sees the result.
  */
 export function parseReviewNotes(notes: string): ReviewSummary {
-  const section = (title: string) => (notes.split(/^## /m).find(part => part.startsWith(`${title}\n`)) ?? '').split('\n').filter(line => line.startsWith('- ')).map(line => line.slice(2).trim()).filter(Boolean);
+  // A CRLF line end reads as LF. The caller checks the digest of the original bytes first.
+  const text = notes.replace(/\r\n/g, '\n');
+  const section = (title: string) => (text.split(/^## /m).find(part => part.startsWith(`${title}\n`)) ?? '').split('\n').filter(line => line.startsWith('- ')).map(line => line.slice(2).trim()).filter(Boolean);
   return { projectRulesThatLimitedTheRequest: section(SECTIONS.constraints), openQuestions: section(SECTIONS.openQuestions), notCovered: uncovered(section(SECTIONS.coverage)) };
 }
 
@@ -92,6 +94,24 @@ export function reviewFlags(review: ReviewSummary): string | undefined {
   const count = (items: string[], one: string, many: string) => items.length ? [`${items.length} ${items.length === 1 ? one : many}`] : [];
   const parts = [...count(review.openQuestions, 'open question', 'open questions'), ...count(review.notCovered, 'request need not covered', 'request needs not covered')];
   return parts.length ? parts.join(', ') : undefined;
+}
+
+/** A group of review warnings with one heading. Each item is the Scout's own line, with its reason. */
+export interface ReviewWarning { heading: string; items: string[] }
+/** The open questions and uncovered needs, with their reasons. The review page and the guide show these groups. */
+export function reviewWarnings(review: ReviewSummary): ReviewWarning[] {
+  return [
+    { heading: 'Open questions that you must answer', items: review.openQuestions },
+    { heading: 'Request needs that the draft does not cover', items: review.notCovered },
+  ].filter(group => group.items.length);
+}
+/**
+ * The advice for a draft with open questions or uncovered needs; nothing for a complete draft.
+ * The review page, the guide and the typed approval use these words.
+ */
+export function reviewAdvice(review: ReviewSummary): string | undefined {
+  const flags = reviewFlags(review);
+  return flags && `The Scout reports ${flags}. Check each reason. If you approve, you accept the specification as it is.`;
 }
 
 /** Names the fault class and field names only; model text never enters a run record. */
