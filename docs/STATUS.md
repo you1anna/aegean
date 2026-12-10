@@ -31,6 +31,8 @@ Expand the record for the result under review. Older installation and branch not
 
 A code review of the coordinator looked for duplicate facts, slow checks and scalability risks. It changed no workflow, approval, verifier or containment behaviour.
 
+Merged as `ded094a` on 10 December 2026 (PR #9). It is not installed. The primary host keeps the `327f94d` release until the next pilot ends; then install the release and run `aegean qualify`.
+
 - The 60,000-byte request limit was written at 14 places in 8 files and in one error text. `REQUEST_MAX_BYTES` in [`run.ts`](../src/domain/run.ts) now owns it.
 - The verifier and the Builder session each wrote the same eight container isolation flags. The Builder volume also repeated the candidate user ID. The [verifier adapter](../src/adapters/verifier.ts) now owns both.
 - [Source checks](../test/single-owner.test.ts) fail if one of these values is copied back. Each check failed when its rule was broken on purpose.
@@ -58,6 +60,8 @@ Policy 0.8.1 raises the Builder input limit to 120,000 bytes. For that draft, th
 A new test fails if the shipped limit cannot hold a 30 KB contract, 32 KB of required guidance and a repair of 20 review findings in printable ASCII text, with quotes and backslashes that JSON escapes.
 The limit does not hold every valid repair. Longer contracts, findings in multibyte text or many failed requirements can still exceed it, and the run then pauses before the Builder starts.
 A change to context limits needs a new policy version and fresh qualification. Install the release, then run `aegean qualify`.
+
+Merged as `327f94d` (PR #8). The primary host installed and qualified that release on 10 December 2026, and `aegean doctor --require prerequisites` passed.
 
 The review found other faults. They remain open, and the next pilot accepts these risks:
 
