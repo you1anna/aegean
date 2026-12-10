@@ -15,6 +15,7 @@ import { authenticatedApprover } from '../adapters/github.js';
 import type { Result } from '../adapters/process.js';
 import type { Approver } from '../domain/config.js';
 import { digest, identity } from '../domain/digest.js';
+import { REQUEST_MAX_BYTES } from '../domain/run.js';
 import { POLICY } from '../domain/workflow-policy.js';
 import {
   AnswersSchema, CALL_KEYS, DEFINITION_ID, DEFINITION_LIMITS, FAULTS, OperatorText, STAGES,
@@ -231,7 +232,7 @@ interface Built { prompt: string; context: unknown }
 
 /** True if the brief fits the request limit and the complete Scout prompt at the bound base. */
 async function fitsScout(facts: Facts, text: string, signal: AbortSignal): Promise<boolean> {
-  if (Buffer.byteLength(text) > 60_000) return false;
+  if (Buffer.byteLength(text) > REQUEST_MAX_BYTES) return false;
   try { const { prompt, limit } = await scoutContext(facts.repo, facts.project, text, facts.base, signal); return Buffer.byteLength(prompt) <= limit; }
   catch (error) { if (/exceeds|capacity/.test((error as Error).message)) return false; throw error; }
 }
@@ -399,11 +400,11 @@ export interface PublishIo { link: typeof link; syncDirectory: typeof syncDirect
 async function verifyRequest(final: string, expected: string, temporary?: string): Promise<void> {
   if (temporary && (await lstat(final)).nlink === 2) {
     const staged = await lstat(temporary);
-    const bytes = await readBoundedFile(final, 60_000, { access: '0600', secondLink: staged });
+    const bytes = await readBoundedFile(final, REQUEST_MAX_BYTES, { access: '0600', secondLink: staged });
     if (digest(bytes) !== expected) throw new Error(`${final} exists with other text; it is left unchanged`);
     await unlink(temporary);
   }
-  const bytes = await readBoundedFile(final, 60_000, { access: '0600' });
+  const bytes = await readBoundedFile(final, REQUEST_MAX_BYTES, { access: '0600' });
   if (digest(bytes) !== expected) throw new Error(`${final} exists with other text; it is left unchanged`);
 }
 

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { identityShape, releaseIdentity, readBoundedEvidenceFile } from '../adapters/acceptance-evidence.js';
 import { assertDecision, type HumanDecision } from '../adapters/human-decision.js';
 import { digest } from '../domain/digest.js';
-import type { Run } from '../domain/run.js';
+import { REQUEST_MAX_BYTES, type Run } from '../domain/run.js';
 import { ExecutionBudget, defaultBudget, remainingExecution } from '../domain/budgets.js';
 import { privateRunDirectory, type LocalRun } from './run-record.js';
 import { DecisionSchema, frozenProject } from './decisions.js';
@@ -14,7 +14,7 @@ export type PilotArtifact = z.infer<typeof Artifact>;
 export const PilotRecord = z.object({ artifact: Artifact, decision: DecisionSchema }).strict();
 export async function pilotArtifact(root: string, dir: string, local: LocalRun, run: Run, expiresAt: number, budget: ExecutionBudget, limitsDigest?: string): Promise<PilotArtifact> {
   await privateRunDirectory(dir); await frozenProject(local, run, { allowMissingWorktree: true });
-  return Artifact.parse({ schemaVersion: 1, kind: 'pilot', host: run.host, run: run.id, repository: run.repository, request: digest(await readBoundedEvidenceFile(local.sourceRequest, 60_000)), projectPolicy: run.projectPolicy, release: await releaseIdentity(root), expiresAt, budget, ...(limitsDigest ? {limitsDigest} : {}) });
+  return Artifact.parse({ schemaVersion: 1, kind: 'pilot', host: run.host, run: run.id, repository: run.repository, request: digest(await readBoundedEvidenceFile(local.sourceRequest, REQUEST_MAX_BYTES)), projectPolicy: run.projectPolicy, release: await releaseIdentity(root), expiresAt, budget, ...(limitsDigest ? {limitsDigest} : {}) });
 }
 export async function persistPilot(dir: string, run: Run, artifact: PilotArtifact, decision: HumanDecision): Promise<void> {
   await privateRunDirectory(dir); PilotRecord.parse({ artifact, decision });

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { RUN_ID, createRun } from '../domain/run.js';
+import { RUN_ID, REQUEST_MAX_BYTES, createRun } from '../domain/run.js';
 import { digest } from '../domain/digest.js';
 import { POLICY } from '../domain/workflow-policy.js';
 import { atomicJson } from '../adapters/files.js';
@@ -29,7 +29,7 @@ export async function restorePreparationGeneration(dir: string, local: LocalRun,
   if (!run || run.state !== 'requested' || run.schemaVersion !== 2 || owner?.host !== host) {
     throw new Error('uncertain preparation has no matching requested run and owner');
   }
-  const request = digest(await readBoundedEvidenceFile(local.sourceRequest, 60_000));
+  const request = digest(await readBoundedEvidenceFile(local.sourceRequest, REQUEST_MAX_BYTES));
   const key = preparationKey(host, local.repo, request, local.base, run.projectPolicy);
   const intent = await readIntent(join(stateRoot(), 'preparations', key));
   if (intent.registration !== undefined || intent.id !== local.id || intent.key !== key || !Number.isSafeInteger(intent.pid) || intent.pid <= 0 ||
@@ -59,7 +59,7 @@ export function approvedRequest(bytes: Buffer, expected: string): string {
 /** With `expect`, the request and the project base must be the approved ones; the check comes before any write or ledger use. */
 export async function prepareRun(repo: string, request: string, signal: AbortSignal, expect?: { digest: string; base: string }) {
   signal.throwIfAborted();
-  if (!request.trim() || Buffer.byteLength(request)>60_000) throw new Error('request must contain 1–60000 bytes');
+  if (!request.trim() || Buffer.byteLength(request)>REQUEST_MAX_BYTES) throw new Error(`request must contain 1–${REQUEST_MAX_BYTES} bytes`);
   if (expect && digest(request)!==expect.digest) throw new Error('the request file changed after review');
   const checked=await checkProject(repo,signal);const host=await hostConfig();
   if (expect && checked.base!==expect.base) throw new Error('the project base changed after review');
@@ -79,7 +79,7 @@ export async function prepareRun(repo: string, request: string, signal: AbortSig
     if(['archived','cancelled','escalated'].includes(run.state))throw new Error(`matching request already ended as ${run.state}: ${id}; revise the request for a new run`);
     const dir=join(stateRoot(),'runs',id),local=await loadLocalRun(dir);
     if(run.host!==host.host||local.repo!==checked.repo||local.base!==checked.base)throw new Error('preparation identity differs');
-    if(digest(await readBoundedEvidenceFile(local.sourceRequest,60_000))!==digest(request))throw new Error(expect?'the stored request for the existing run differs from the reviewed request':'preparation identity differs');
+    if(digest(await readBoundedEvidenceFile(local.sourceRequest,REQUEST_MAX_BYTES))!==digest(request))throw new Error(expect?'the stored request for the existing run differs from the reviewed request':'preparation identity differs');
     if(local.generation===0){
       const unlock=await executionLock(dir);
       try {
