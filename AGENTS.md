@@ -22,6 +22,27 @@ stale evidence, interruption and idempotence. Keep fixtures synthetic. Do not
 commit credentials, private suites, run databases, raw prompts or old project
 records. Docs must distinguish tested behaviour from outstanding release gates.
 
+## Plan a significant change
+
+Use this sequence for a code change to Aegean. A documentation-only change does not need it.
+
+1. Settle the decisions. If the `grill-me` skill is available, use it. Otherwise, ask the
+   operator each open question with a recommended answer. Look up facts in the code.
+2. Write the plan file outside the checkout. Do not commit plans or review logs.
+3. If the `claudex` skill is available, run it with `mode=review`. Then the other model reviews
+   the plan, and a fresh session of that model inspects the build.
+4. Build on a branch and open a human-reviewed PR. Review approval does not replace the
+   `deterministic` check or the operator's merge.
+
+A request for a project that Aegean builds follows its own route. Settle the decisions first,
+then supply the result to `aegean guide` as a written request. Do not use `claudex` to build
+that project's code.
+
+When a real run uses a request settled this way, record it in its pilot note. Also record the
+number of corrections at specification review. Propose more question rounds for the guide in
+the [guided specification](openspec/changes/guided-specification/proposal.md) only if these
+notes show fewer corrections.
+
 For every PR, apply the documentation standard in
 [CONTRIBUTING.md](CONTRIBUTING.md#documentation).
 
