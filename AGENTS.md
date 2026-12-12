@@ -3,8 +3,13 @@
 This repository contains the Aegean software-delivery coordinator.
 Keep unrelated projects and their records outside this checkout.
 
-Read README.md, docs/PLAN.md and docs/STATUS.md. Code changes use a branch and a
-human-reviewed PR. A documentation-only change, for example a close note or a status
+Read [README.md](README.md) and [the plan](docs/PLAN.md).
+In [status](docs/STATUS.md), read the introduction up to **Dated evidence** and
+[Release blockers and next acceptance work](docs/STATUS.md#release-blockers-and-next-acceptance-work).
+Search the dated records for the task and read the relevant entries.
+
+Code changes use a branch and a human-reviewed PR.
+A documentation-only change, for example a close note or a status
 record, can go directly to `main` if the user asks for it in the current chat. Add
 `[skip ci]` to the message of that commit. A ruleset on `main` requires a PR and the
 `deterministic` check; the administrator bypass exists only for these documentation
@@ -17,8 +22,10 @@ adapters. One owner per fact. Do not add an orchestration framework, background
 model polling, or general scheduler. Use subscription CLI authentication only.
 Agent success text is not verification evidence. Unsupported controls fail closed.
 
-Run `npm ci`, `npm run check` and `npm test`. Test rejection, concurrent ownership,
-stale evidence, interruption and idempotence. Keep fixtures synthetic. Do not
+During development, [run selected test files](docs/TESTING.md#fast-local-feedback) for concise results.
+Before a PR, run `npm ci`, `npm run check` and `npm test` with the pinned Node version.
+Test rejection, concurrent ownership, stale evidence, interruption and idempotence.
+Keep fixtures synthetic. Do not
 commit credentials, private suites, run databases, raw prompts or old project
 records. Docs must distinguish tested behaviour from outstanding release gates.
 
