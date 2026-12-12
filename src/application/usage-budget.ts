@@ -149,3 +149,10 @@ export async function nextArchiveAttempt(dir: string): Promise<number> {
   if (attempts.length > POLICY.maxInfrastructureRetries) throw new Error('archive retry budget exhausted');
   return attempts.length;
 }
+
+/** Zero duration alone does not prove that a prepared run has had no effects. */
+export async function assertUnusedBudget(dir: string, policy: TokenPolicy): Promise<void> {
+  const value = await read(dir);
+  if (!value.tokenPolicy || identity(policy) !== identity(value.tokenPolicy) || Object.keys(value.reservations).length)
+    throw new Error('pilot window requires an unused run and its original token policy');
+}

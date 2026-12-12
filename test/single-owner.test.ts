@@ -23,6 +23,7 @@ const TIME_USES: readonly (readonly [string, string, number])[] = [
   ['src/cli.ts', "required('--active-minutes')) * 60000", 1],
   ['src/cli.ts', 'timeoutMs: 60000', 1],
   ['src/domain/guide.ts', 'activeTimeoutMs / 60_000', 2],
+  ['src/domain/pilot-limits.ts', 'activeTimeoutMs / 60_000', 1],
   ['src/domain/pilot-limits.ts', 'activeMinutes * 60_000', 1],
   ['src/domain/pilot-limits.ts', 'expiresInMinutes * 60_000', 1],
   ['src/domain/review-page.ts', 'ms / 60_000', 1],

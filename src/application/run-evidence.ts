@@ -1,5 +1,5 @@
-import { PilotRecord } from './pilot.js';
-import { assertDecision } from '../adapters/human-decision.js';
+import { savedPilot, assertPilotScope } from './pilot.js';
+import { loadLocalRun } from './run-record.js';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { atomicJson } from '../adapters/files.js';
@@ -31,19 +31,36 @@ export async function observeRun(root: string, dir: string, run: Run, kind: Kind
 }
 /** Missing exercises remain unknown. This writes evidence, never acceptance.json. */
 export async function finalizeRunEvidence(root: string, dir: string, run: Run, selected?: readonly Kind[]) {
-  const saved = await journal(root, dir, run); const finishedAt = Date.now();
+  const saved = await journal(root, dir, run);
   const references = [];
   const finalize = selected ?? ['live-loop', 'lifecycle', ...(saved.observations['real-pilot:compatible-project'] ? ['real-pilot' as const] : [])] as readonly Kind[];
+  const isPilot = Boolean(saved.observations['real-pilot:compatible-project']);
+  let pilot: Awaited<ReturnType<typeof savedPilot>>;
+  if (isPilot) {
+    try {
+      pilot = await savedPilot(dir);
+      if (pilot) await assertPilotScope(root, dir, await loadLocalRun(dir), run, pilot);
+    } catch (error) {
+      // Keep archive retryable after a failed grant check. Only recovery must
+      // release its permit with unknown evidence even if that check fails.
+      if (finalize.length !== 1 || finalize[0] !== 'recovery') throw error;
+      pilot = undefined;
+    }
+  }
+  const finishedAt = Date.now();
+  const fault = !pilot ? 'Pilot record unavailable; acceptance remains incomplete'
+    : finishedAt >= pilot.artifact.expiresAt ? 'Pilot authorization expired; acceptance remains incomplete' : undefined;
+  const evidence = pilot && 'slot' in pilot ? { journal:saved, window:pilot.decision, slot:pilot.slot } : saved;
   for (const kind of finalize) {
     // Ordinary runs retain journals without replacing release-qualification
     // receipts. New receipts would invalidate an existing acceptance manifest.
-    if (!saved.observations['real-pilot:compatible-project']) continue;
-    const pilot = PilotRecord.parse(JSON.parse((await readBoundedEvidenceFile(join(dir, 'pilot.json'), 65_536)).toString('utf8')));
-    assertDecision(pilot.decision, 'pilot', run.id, pilot.artifact, run.approver);
-    const validWindow = pilot.decision.decidedAt < pilot.artifact.expiresAt && finishedAt < pilot.artifact.expiresAt;
-    const observations = requiredEvidenceChecks[kind as EvidenceKind].map(name => saved.observations[`${kind}:${name}`] ?? { name, outcome: 'unknown' as const, observedAt: finishedAt, detail: `Run ${run.id}: no observation; acceptance remains incomplete` });
-    if (!validWindow) for (const observation of observations) { observation.outcome = 'unknown'; observation.detail = 'Pilot authorization expired; acceptance remains incomplete'; }
-    references.push(await recordObservedEvidence(root, stateRoot(), run.host, kind, observations, { kind: 'coordinator', name: 'bounded-cli-coordinator-v1', startedAt: saved.startedAt, finishedAt, evidenceHash: digest(JSON.stringify(saved)) }));
+    if (!isPilot) continue;
+    const observations = requiredEvidenceChecks[kind as EvidenceKind].map(name => {
+      const recorded = saved.observations[`${kind}:${name}`];
+      if (!fault && recorded) return recorded;
+      return { name, outcome:'unknown' as const, observedAt:finishedAt, detail:fault ?? `Run ${run.id}: no observation; acceptance remains incomplete` };
+    });
+    references.push(await recordObservedEvidence(root, stateRoot(), run.host, kind, observations, { kind: 'coordinator', name: 'bounded-cli-coordinator-v1', startedAt: saved.startedAt, finishedAt, evidenceHash: digest(JSON.stringify(evidence)) }));
   }
   await atomicJson(join(dir, 'evidence-receipts.json'), { run: run.id, references });
   return references;

@@ -14,6 +14,7 @@ Aegean accepts an idea, a saved request or a request file. The [workflow](WORKFL
 | Turn an idea into a request | [Describe an idea](OPERATIONS.md#describe-an-idea) |
 | Read a saved request and decide whether to prepare a run | [Review a saved request](OPERATIONS.md#review-a-saved-request) |
 | Supply a written request | [Project and request](OPERATIONS.md#prepare-the-project-and-the-request) |
+| Authorise new requests within a fixed time and budget | [Pilot windows](OPERATIONS.md#pilot-windows) |
 | Review and approve the Scout's specification | [Specification and approval](OPERATIONS.md#specification-and-approval) |
 | Verify and publish a candidate | [Verification and publication](OPERATIONS.md#verification-and-publication) |
 | Inspect evidence or recover a run | [Run records](OPERATIONS.md#run-records-and-debugging) · [Recovery](OPERATIONS.md#recovery) |

@@ -1084,3 +1084,41 @@ test('the page result and a changed pilot record give the guide the newest verif
     assert.equal(changed.commands().filter(command => command === `review-page --run ${id}`).length, 2);
   } finally { await changed.cleanup(); }
 });
+
+test('the guide offers no pilot or draft if it cannot validate a pilot record', async () => {
+  const run = { id, host, state:'requested', pilotState:'unavailable' };
+  const h = await harness([id], args => args[0] === 'doctor' ? readiness() : args.length === 1 ? { runs:[run] } : run);
+  try {
+    assert.match(h.text(), /pilot record is unavailable/);
+    assert.deepEqual(h.commands(), ['doctor', 'status', 'status --run ' + id]);
+  } finally { await h.cleanup(); }
+});
+
+test('the guide reports the final state if the pilot becomes unavailable after the list appears', async () => {
+  for (const state of ['cancelled', 'archived', 'escalated']) {
+    const h = await harness([id], args => args[0] === 'doctor' ? readiness() : args.length === 1
+      ? { runs: [{ id, host, state: 'requested' }] } : { id, host, state, pilotState: 'unavailable' });
+    try {
+      assert.ok(h.text().includes(`This run is ${state}`));
+      assert.doesNotMatch(h.text(), /pilot record is unavailable/);
+      assert.deepEqual(h.commands(), ['doctor', 'status', 'status --run ' + id]);
+    } finally { await h.cleanup(); }
+  }
+});
+
+test('status retains the completion instructions when a cancelled run has an unreadable pilot', async () => {
+  const f = await fixture();
+  try {
+    const prepared = await f.cli(['prepare', '--request', join(f.dir, 'request.md')]);
+    assert.equal(prepared.code, 0, prepared.stderr);
+    const run = (await f.current()).id;
+    const cancelled = await f.cli(['cancel', '--run', run]);
+    assert.equal(cancelled.code, 0, cancelled.stderr);
+    await writeFile(join(f.state, 'runs', run, 'pilot.json'), '{');
+    const result = await f.cli(['status', '--run', run]);
+    assert.equal(result.code, 0, result.stderr);
+    const status = JSON.parse(result.stdout);
+    assert.equal(status.pilotState, 'unavailable');
+    assert.match(status.next[0], /This run is complete/);
+  } finally { await f.cleanup(); }
+});

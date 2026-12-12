@@ -29,7 +29,8 @@ Describe the smallest change that meets the need and give an example of success.
   Include the goal, limits and tests of success. [Prepare the project and the request](OPERATIONS.md#prepare-the-project-and-the-request)
 
 Preparation creates a run or returns the matching run. It makes no model call.
-For a new run on a release that still needs acceptance, authorise a pilot before you ask the Scout to draft.
+If the release still needs acceptance, authorise a pilot before the Scout drafts the specification.
+With local approval, the coordinator can also claim a slot in a [pilot window](OPERATIONS.md#pilot-windows) that you opened.
 
 ## 1. Draft the specification
 

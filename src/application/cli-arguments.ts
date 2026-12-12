@@ -1,5 +1,7 @@
 import { DEFINITION_ID } from '../domain/definition.js';
-const commands:Record<string,{usage:string;flags:string[];switches?:string[];repeat?:string[];words?:number}>={
+import { MAX_WINDOW_RUNS } from '../domain/pilot-limits.js';
+import { RUN_ID } from '../domain/run.js';
+const commands:Record<string,{usage:string;flags:string[];switches?:string[];repeat?:string[];words?:number;requireAll?:boolean}>={
   guide:{usage:'guide',flags:[]},
   info:{usage:'info',flags:[]},
   doctor:{usage:'doctor [--require prerequisites|full]',flags:['--require']},
@@ -9,6 +11,10 @@ const commands:Record<string,{usage:string;flags:string[];switches?:string[];rep
   define:{usage:'define start --idea FILE [--expect-context HEX] | define questions --definition ID | define brief --definition ID --answers FILE | define revise --definition ID --correction FILE | define accept --definition ID --revision N --digest HEX',flags:['--idea','--expect-context','--definition','--answers','--correction','--revision','--digest'],words:1},
   prepare:{usage:'prepare --request FILE [--expect-digest HEX --expect-base SHA]',flags:['--request','--expect-digest','--expect-base']},start:{usage:'start --request FILE',flags:['--request']},
   'authorize-pilot':{usage:'authorize-pilot --run ID --limits FILE | --expires-at ISO --max-model-calls N --active-minutes N --max-repairs N --max-revisions N',flags:['--run','--limits','--expires-at','--max-model-calls','--active-minutes','--max-repairs','--max-revisions']},
+  'authorize-window':{usage:'authorize-window --run ID --limits FILE --max-runs N',flags:['--run','--limits','--max-runs'],requireAll:true},
+  'claim-pilot':{usage:'claim-pilot --window ID --run ID',flags:['--window','--run'],requireAll:true},
+  'window-status':{usage:'window-status --window ID',flags:['--window'],requireAll:true},
+  'close-window':{usage:'close-window --window ID',flags:['--window'],requireAll:true},
   status:{usage:'status [--run ID]',flags:['--run']},resume:{usage:'resume --run ID',flags:['--run']},
   'review-page':{usage:'review-page --run ID [--open]',flags:['--run'],switches:['--open']},
   approve:{usage:'approve --run ID [--expect-commit SHA]',flags:['--run','--expect-commit']},publish:{usage:'publish --run ID',flags:['--run']},cancel:{usage:'cancel --run ID',flags:['--run']},
@@ -53,6 +59,18 @@ function validate(raw:string[],args:string[]):string|undefined{
     if(spec.flags.includes(arg)){if(!raw[i+1]||raw[i+1]!.startsWith('--'))throw new Error(`${arg} requires a value`);i++;}
   }
   if(words>(spec.words??0))throw new Error(`unexpected arguments; ${commandHelp(args[0])}`);
+  // Check the complete command before dispatch can reserve the host.
+  if (spec.requireAll) {
+    for (const name of spec.flags) {
+      if (!seen.has(name)) throw new Error(`${name} is required`);
+      const value = args[args.indexOf(name) + 1]!;
+      if (name === '--run' && !RUN_ID.test(value)) throw new Error('invalid run identifier');
+      if (name === '--window' && !RUN_ID.test(value)) throw new Error('--window needs the run identifier of the anchor');
+      if (name === '--max-runs' && (!/^[1-9][0-9]*$/.test(value) || Number(value) > MAX_WINDOW_RUNS)) {
+        throw new Error(`--max-runs needs an integer from 1 to ${MAX_WINDOW_RUNS}`);
+      }
+    }
+  }
   if(args.includes('--limits')&&['--expires-at','--max-model-calls','--active-minutes','--max-repairs','--max-revisions'].some(f=>args.includes(f)))throw new Error('limits file cannot be combined with individual pilot flags');
   if(args[0]==='verifier'&&args.includes('--confirm-stopped')&&args[1]!=='recover')throw new Error('--confirm-stopped is only valid for verifier recover');
   if(args.includes('--expect-commit')&&!/^[a-f0-9]{40}$/.test(args[args.indexOf('--expect-commit')+1]!))throw new Error('--expect-commit needs a full 40-character commit identifier');
@@ -97,6 +115,10 @@ const hints:[RegExp,string][]=[
 /** Advice only; it never changes the failure or its exit code. */
 export function recoveryHint(command:string|undefined,message:string):string{
   if(command==='configure')return 'Inspect host configuration in the operations guide before retrying.';
+  if (command === 'authorize-window') return 'Check the anchor run and limits with aegean help authorize-window. Before a retry, inspect aegean window-status --window ID.';
+  if (command === 'claim-pilot') return 'Check aegean window-status --window ID before a retry. An older request outside the window needs individual authorisation or a changed request.';
+  if (command === 'close-window') return 'Check aegean window-status --window ID before a retry.';
+  if (command === 'window-status') return 'Check the anchor run ID and the host. Preserve all pilot records.';
   const fallback=command==='qualify'
     ?'Qualification recorded no evidence. Make sure that the verifier runs: aegean verifier status. Then run aegean qualify again. If it fails again, read "Check the installation" in the operations guide.'
     :'Run aegean status and inspect the operations guide before retrying effects.';

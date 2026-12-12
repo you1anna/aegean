@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { RUN_ID, REQUEST_MAX_BYTES, createRun } from '../domain/run.js';
+import { RUN_ID, REQUEST_MAX_BYTES, type Run, createRun } from '../domain/run.js';
 import { digest } from '../domain/digest.js';
 import { POLICY } from '../domain/workflow-policy.js';
 import { atomicJson } from '../adapters/files.js';
@@ -103,4 +103,13 @@ export async function prepareRun(repo: string, request: string, signal: AbortSig
   signal.throwIfAborted();
   await ledger.registerPrepared(run, generation => atomicJson(join(dir, 'run.json'), { ...local, generation }));
   return {id,state:'requested',reused:false,next:`aegean authorize-pilot --run ${id} --limits FILE`};
+}
+
+/** A new window grant requires the exact, current-format consent inputs from prepare. */
+export async function assertPreparedRequest(local: LocalRun, run: Run, request: string): Promise<void> {
+  const key = preparationKey(run.host, local.repo, request, local.base, run.projectPolicy);
+  const marker = join(stateRoot(), 'preparations', key);
+  const intent = await readIntent(marker).catch(() => undefined);
+  if (intent?.registration !== 'owner-only' || intent.id !== run.id || intent.key !== key || !isDeepStrictEqual(intent.run, run))
+    throw new Error('pilot window request differs from its preparation or uses an older format');
 }

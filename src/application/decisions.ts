@@ -10,6 +10,7 @@ import { DECISION_ACTIONS, assertDecision, type HumanDecision } from '../adapter
 import { ApproverSchema, ReviewSchema, SuiteSchema, assertSupportedImage, type Project } from '../domain/config.js';
 import { RUN_ID, REQUEST_MAX_BYTES, assertRunPolicy, type Run } from '../domain/run.js';
 import { digest } from '../domain/digest.js';
+import { ExecutionBudget } from '../domain/budgets.js';
 import { POLICY } from '../domain/workflow-policy.js';
 import { hostConfig } from './runtime.js';
 import { privateRunDirectory, suiteRelativePath, type LocalRun } from './run-record.js';
@@ -24,6 +25,12 @@ const scope = {
   approverId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), projectPolicy: hash, request: hash,
   release: z.object(identityShape).strict(), base: sha, branch: z.string().max(200), spec: hash, specCommit: sha,
 };
+export const PilotArtifactSchema = z.object({
+  schemaVersion:z.literal(1), kind:z.literal('pilot'), host:z.string().uuid(), run:z.string(),
+  repository:z.string(), request:hash, projectPolicy:hash, release:z.object(identityShape).strict(),
+  expiresAt:z.number().int().positive().max(Number.MAX_SAFE_INTEGER), budget:ExecutionBudget, limitsDigest:hash.optional(),
+}).strict();
+export type PilotArtifact = z.infer<typeof PilotArtifactSchema>;
 const SpecArtifactSchema = z.object({ ...scope, kind: z.literal('spec-approval') }).strict();
 const PublicationArtifactSchema = z.object({ ...scope, kind: z.literal('publication'), commit: sha, suite: hash, receipt: hash, reviewCommit: sha, review: hash, revisions: z.number().int().nonnegative() }).strict();
 const RevisionArtifactSchema = z.object({ ...scope, kind: z.literal('revision'), scope: z.enum(['implementation', 'contract']), previousCommit: sha, commit: sha, nextSpec: hash, nextSpecCommit: sha, revisions: z.number().int().nonnegative(), maxRevisions: z.number().int().nonnegative(), activeMs: z.number().int().nonnegative(), repairs: z.number().int().nonnegative() }).strict();

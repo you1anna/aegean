@@ -196,8 +196,15 @@ test('any thrown value gives an error message and recovery advice', () => {
 test('every command except the guide accepts --json once', () => {
   const usages = commandHelp().split('\n').filter(line => line.startsWith('  ')).map(line => line.trim().split(' ')[0]!);
   assert.ok(usages.length > 20);
+  const required: Record<string, string[]> = {
+    define: ['start', '--idea', 'idea.md'],
+    'authorize-window': ['--run', id, '--limits', 'limits.json', '--max-runs', '2'],
+    'claim-pilot': ['--window', id, '--run', id],
+    'window-status': ['--window', id],
+    'close-window': ['--window', id],
+  };
   for (const name of usages.filter(name => name !== 'guide')) {
-    const args = name === 'define' ? [name, 'start', '--idea', 'idea.md'] : [name];
+    const args = [name, ...(required[name] ?? [])];
     assert.equal(validateArguments([...args, '--json']), undefined, name);
   }
   assert.throws(() => validateArguments(['guide', '--json']), /unknown option --json/);

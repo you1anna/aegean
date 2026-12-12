@@ -6,7 +6,7 @@ import { markUnsafe } from '../domain/visible-text.js';
 import type { Approver } from '../domain/config.js';
 
 /** Every human decision. The decision record schema reads this list. */
-export const DECISION_ACTIONS = ['approve', 'publish', 'pilot', 'revise', 'migrate-control', 'define'] as const;
+export const DECISION_ACTIONS = ['approve', 'publish', 'pilot', 'window', 'revise', 'migrate-control', 'define'] as const;
 export type DecisionAction = typeof DECISION_ACTIONS[number];
 export interface HumanDecision {
   schemaVersion: 1; id: string; action: DecisionAction; run: string;

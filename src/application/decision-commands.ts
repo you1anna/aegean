@@ -17,7 +17,7 @@ import { MISSING_NOTES, parseReviewNotes, reviewAdvice, REVIEW_NOTES } from '../
 import { baselineText } from './build-checks.js';
 import { acquireRunPermit, quiescentResources, releaseQuiescentPermits } from './ownership.js';
 import { buildSpecArtifact, buildPublicationArtifact, buildRevisionArtifact, persistLocalDecision, frozenProject, validateLocalPublication, type LocalDecisionArtifact } from './decisions.js';
-import { pilotArtifact, persistPilot, executionAuthorization, savedPilot, repeatedPilot, type PilotArtifact } from './pilot.js';
+import { assertPilotScope, pilotArtifact, persistPilot, executionAuthorization, savedPilot, repeatedPilot, type PilotArtifact } from './pilot.js';
 import { RUN_ID, REQUEST_MAX_BYTES } from '../domain/run.js';
 
 type Action = 'approve' | 'publish' | 'revise' | 'pilot';
@@ -41,11 +41,14 @@ async function committedAdvice(local: LocalRun, run: Run, signal: AbortSignal): 
 }
 
 /** Remote reads do not trust the candidate's origin or a PR number alone. */
-async function remoteIdentity(local: LocalRun, run: Run, action: Action, signal: AbortSignal) {
-  const cwd = action === 'pilot' && run.state === 'requested' ? local.repo : local.worktree;
+export async function remoteIdentity(local: LocalRun, run: Run, action: Action | 'reserved-pilot', signal: AbortSignal) {
+  const cwd = (action === 'pilot' || action === 'reserved-pilot') && run.state === 'requested' ? local.repo : local.worktree;
   await assertRemoteIdentity(cwd, run.repository, signal);
-  const base = (await candidateGitChecked(['ls-remote', 'origin', 'refs/heads/main'], { cwd, signal })).split(/\s/)[0];
-  if (base !== local.base) throw new Error('remote base changed; preserve candidate and start a new reviewed run');
+  // Only a previously committed reservation can recover its receipt after main advances.
+  if (action !== 'reserved-pilot') {
+    const base = (await candidateGitChecked(['ls-remote', 'origin', 'refs/heads/main'], { cwd, signal })).split(/\s/)[0];
+    if (base !== local.base) throw new Error('remote base changed; preserve candidate and start a new reviewed run');
+  }
   const head = (await candidateGitChecked(['ls-remote', 'origin', `refs/heads/${local.branch}`], { cwd, signal })).split(/\s/)[0];
   const candidate = action === 'revise' ? await candidateGitChecked(['rev-parse', 'HEAD'], { cwd, signal }) : undefined;
   if (head && ![local.publishedCommit, run.specCommit, run.commit, candidate].includes(head)) throw new Error('remote head changed; reconcile the exact edited candidate before review');
@@ -56,7 +59,7 @@ async function remoteIdentity(local: LocalRun, run: Run, action: Action, signal:
   }
 }
 
-async function withRun<T>(id: string, body: (dir: string, local: LocalRun, run: Run, ledger: GitLedger, host: string) => Promise<T>): Promise<T> {
+export async function withRun<T>(id: string, body: (dir: string, local: LocalRun, run: Run, ledger: GitLedger, host: string) => Promise<T>): Promise<T> {
   if (!RUN_ID.test(id)) throw new Error('invalid run identifier');
   const host = await hostConfig(); const ledger = new GitLedger(host.controlRemote);
   const dir = join(stateRoot(), 'runs', id); const release = await executionLock(dir);
@@ -102,7 +105,10 @@ export function decisionCoordinator(confirm = confirmHumanDecision) {
     const reviewed = await withRun(id, async (dir, local, run) => {
       // Check a saved authorisation before the human is asked to type a confirmation.
       const saved = action === 'pilot' ? await savedPilot(dir) : undefined;
-      if (saved) return { run, repeated: repeatedPilot(saved.artifact, run.id, options) };
+      if (saved) {
+        await assertPilotScope(root, dir, local, run, saved);
+        return { run, repeated: repeatedPilot(saved.artifact, run.id, options) };
+      }
       const artifact = await build(dir, local, run);
       if (action === 'publish' && run.publicationRef) {
         await validateLocalPublication(root, dir, local, run);

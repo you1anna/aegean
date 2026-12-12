@@ -8,7 +8,7 @@ import { prepareRun } from './prepare.js';
 import { reserveHost } from '../adapters/host-activity.js';
 import { budgetStatus } from './usage-budget.js';
 import { observeRun } from './run-evidence.js';
-import { savedPilot } from './pilot.js';
+import { pilotView } from './pilot.js';
 import { executionLock } from '../adapters/run-lock.js';
 import { reconcileVerifierResource } from './verifier-recovery.js';
 import { reconcileBuilder } from './builder.js';
@@ -18,13 +18,13 @@ import { loadLocalRun, suiteRelativePath, specificationFolder, localReview } fro
 import { validateLocalSpecApproval } from './decisions.js';
 import { RunSession, nowEvent } from './run-session.js';
 import { NEXT, STOP, draftSpecification, reviewSpecification, stageTests, checkBaseline, build, verifyCandidate, reviewCandidate, publishCandidate, archiveRun, type Drafted } from './run-stages.js';
-import { RUN_ID } from '../domain/run.js';
+import { RUN_ID, isTerminal } from '../domain/run.js';
 export async function start(root: string, repo: string, request: string, signal: AbortSignal): Promise<unknown> {
   await requireSubscriptions(root);
   const prepared = await prepareRun(repo, request, signal);
   return resume(root, prepared.id, signal);
 }
-export async function status(id?: string): Promise<unknown> {
+export async function status(root: string, id?: string): Promise<unknown> {
   if (id && !RUN_ID.test(id)) throw new Error('invalid run identifier');
   const host = await hostConfig(); const state = await new GitLedger(host.controlRemote).read();
   let usage: unknown;
@@ -34,14 +34,21 @@ export async function status(id?: string): Promise<unknown> {
   const dir = join(stateRoot(), 'runs', id);
   try { usage = await budgetStatus(dir); }
   catch (error) { usage = { available: false, reason: (error as Error).message }; }
-  // Guidance reads local facts only; a run owned by another host has none here.
-  const pilot = await savedPilot(dir).then(saved => saved && { expiresAt: saved.artifact.expiresAt, budget: saved.artifact.budget }, () => undefined);
-  const local = run.spec ? await loadLocalRun(dir).catch(() => undefined) : undefined;
-  const specification = local && specificationFolder(local) + '/';
+  const local = run.host === host.host ? await loadLocalRun(dir).catch(() => undefined) : undefined;
+  const view = local && run.schemaVersion === 2
+    ? await pilotView(root, dir, local, run)
+    : { kind:run.host === host.host ? 'unknown' as const : 'foreign' as const };
+  const pilot = view.kind === 'valid' || view.kind === 'expired' ? view : undefined;
+  const specification = local && run.spec ? specificationFolder(local) + '/' : undefined;
   // Before approval the notes can still change; after approval they are history.
   const review = local && run.state === 'spec-drafted' ? await localReview(local) : undefined;
   const baseline = run.schemaVersion === 2 ? await baselineText(dir, run.suite).catch(() => undefined) : undefined;
-  return { ...run, usage, ...(pilot ? { pilot: { expiresAt: new Date(pilot.expiresAt).toISOString(), budget: pilot.budget } } : {}), ...(specification ? { specification } : {}), ...(review ? { review } : {}), ...(baseline ? { baseline } : {}), next: nextSteps(run, { ...(pilot ? { pilotExpiresAt: pilot.expiresAt } : {}), ...(specification ? { specification } : {}), runFolder: dir }) };
+  const next = view.kind === 'unavailable' && !isTerminal(run.state)
+    ? ['Check the local pilot record on the owner host before any further action.']
+    : nextSteps(run, { ...(pilot ? { pilotExpiresAt:pilot.expiresAt } : {}), ...(specification ? { specification } : {}), runFolder:dir });
+  return { ...run, usage, pilotState:view.kind,
+    ...(pilot ? { pilot: { expiresAt: new Date(pilot.expiresAt).toISOString(), budget: pilot.budget } } : {}),
+    ...(specification ? { specification } : {}), ...(review ? { review } : {}), ...(baseline ? { baseline } : {}), next };
 }
 export async function cancel(id: string, root: string): Promise<unknown> {
   if (!RUN_ID.test(id)) throw new Error('invalid run identifier');
