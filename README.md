@@ -29,6 +29,9 @@ For an idea, you authorise up to three Claude calls. Claude asks up to five ques
 Approve the brief to save a private Markdown request. You can stop there and read it again later.
 **Prepare the run** creates or reuses a run for that request and project revision without a model call. [Request options](docs/OPERATIONS.md#use-the-interactive-guide)
 
+With local approval, you can open a [pilot window](docs/OPERATIONS.md#pilot-windows) for several requests on one project revision.
+New requests can then reach draft review without another pilot prompt. You still approve each specification.
+
 ## An example request
 
 > Let a shell script check whether its input is valid JSON.

@@ -14,6 +14,7 @@ See [source and installed versions](ENGINEERING.md#source-and-installed-versions
 | Configure a host or project | [Configuration files](#configuration-files) · [Configuration procedure](#configure-and-approve-billing-policy) |
 | Start with an idea or a saved request | [Describe an idea](#describe-an-idea) · [Review a saved request](#review-a-saved-request) |
 | Prepare a run and review its specification | [Interactive guide](#use-the-interactive-guide) · [Specification and approval](#specification-and-approval) |
+| Authorise future requests on one project revision | [Pilot windows](#pilot-windows) |
 | Verify and publish | [Verification and publication](#verification-and-publication) |
 | Inspect or recover a run | [Run records](#run-records-and-debugging) · [Recovery](#recovery) |
 | Migrate or remove an installation | [Control migration](#control-migration) · [Uninstall and reinstall](#uninstall-and-reinstall) |
@@ -531,7 +532,8 @@ The result contains the run ID. Repeated preparation can return the matching run
 The `archived`, `cancelled` and `escalated` states prevent reuse. An ownership or integrity conflict also stops preparation.
 An older preparation can still hold a repository permit. If Aegean reports this conflict, inspect the run and its processes.
 After the owner stops, follow the [recovery procedure](#recovery).
-Use that ID and your reviewed limits file:
+For several requests with local approval, you can [open a pilot window](#pilot-windows).
+For one specific request, use that ID and your reviewed limits file.
 
 ```sh
 aegean authorize-pilot --run RUN_ID --limits /absolute/path/to/pilot-limits.json
@@ -615,6 +617,66 @@ Do not switch modes within a run.
 
 The reviewed project configuration also needs an explicit model budget and task scope.
 See [model use and token allowances](MODEL-USAGE.md) for fields, enforcement limits and recovery.
+
+### Pilot windows
+
+**Open a window only if you trust the source of future requests.**
+The coordinator can start requests you have never seen without another pilot prompt.
+You still approve each specification, publication and merge separately.
+
+1. Use the CLI with a project in `local` approval mode. Check the [host prerequisites](#check-the-installation).
+2. [Prepare a request](#specification-and-approval). Choose a run at `requested` with no prior authorisation or usage.
+   This initial run is the anchor. Its ID becomes `WINDOW_ID`.
+3. Review the [limits file](#configuration-files). Choose one to four slots. Each slot reserves the full budget for one run.
+4. Open the window in your terminal. This example allows two runs.
+
+   ```sh
+   aegean authorize-window --run WINDOW_ID --limits FILE --max-runs 2
+   ```
+
+5. Check the request, project revision, deadline and totals. Type the confirmation yourself.
+
+With 12 calls per run, two slots allow at most 24 calls. Monitored token allowances can overrun within a call.
+All runs share one deadline, at most 24 hours away. The clock includes human review.
+Only one run can execute in the repository at a time. The deadline can arrive before you use the total budget.
+
+#### Claim a slot
+
+To claim a slot for the anchor, use its ID for both arguments.
+For another request, run `aegean prepare --request FILE --json` after you open the window.
+Use the new run ID. If preparation returns an older run, use individual authorisation or revise the request.
+
+Keep the same host, release, account, control remote, project folder, repository, base commit and policy.
+Keep the host clock correct. Aegean compares local creation and decision times to identify new requests.
+A clock change can affect this order or the deadline. If a decision appears in the future, check the clock before a retry.
+If `main` changes, Aegean refuses new claims. A new window needs a new anchor and a separate decision.
+
+The coordinator can run these commands without a terminal. A claim makes no model call.
+After a successful claim, `resume` starts the Scout and stops for [specification review](#specification-and-approval).
+
+```sh
+aegean claim-pilot --window WINDOW_ID --run RUN_ID --json &&
+  aegean resume --run RUN_ID --json
+```
+
+#### Inspect, close or recover a window
+
+To check the deadline, limits, reservations and slots left, run `aegean window-status --window WINDOW_ID`.
+To stop new reservations, run `aegean close-window --window WINDOW_ID`.
+A claim can still finish if it passed the final closure check just before Aegean records the reservation.
+Existing reservations remain valid until expiry. To stop one run, use `aegean cancel --run RUN_ID`.
+Cancellation never restores a slot. Cancellation or archive of the anchor does not close the window.
+
+If a claim stops after reservation, check `aegean window-status --window WINDOW_ID` and `aegean status --run RUN_ID`.
+If necessary, follow [recovery](#recovery). Before expiry, repeat the exact claim, even after closure.
+Use the original window. A different window can cost another slot.
+The retry keeps the same slot and deadline, even if `main` changed after the reservation.
+Keep the anchor records until all dependent runs end.
+If a record is corrupt, stop for operator review. Never edit the records to free a slot.
+Aegean refuses to start work with an invalid grant.
+If a grant check fails during archive, correct the fault and use `resume` to retry.
+If the check fails during recovery, Aegean records unknown evidence and can release the permit.
+A missing or expired grant produces unknown evidence.
 
 ### Verification and publication
 

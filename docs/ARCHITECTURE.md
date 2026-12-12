@@ -133,6 +133,7 @@ There is no general scheduler or background model polling.
 | --- | --- |
 | Idea, answers and brief revisions | Private definition records on the host. |
 | Request for the Scout | A private copy in the run record after preparation. |
+| [Pilot window](OPERATIONS.md#pilot-windows) | The initial run holds the decision and slot reservations. Each pilot record refers to its own slot. |
 | Approved contract | Project OpenSpec files. |
 | Protected suite | Private verifier repository. |
 | Shared run state and permits | The verifier repository's separate `control` branch. |

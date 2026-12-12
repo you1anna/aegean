@@ -10,6 +10,7 @@ import { start, resume, status, cancel } from './application/engine.js';
 import { checked } from './adapters/process.js';
 import { qualifyHost } from './application/qualification.js';
 import { decide } from './application/decision-commands.js';
+import { authorizeWindow, claimPilot, closeWindow, windowStatus } from './application/pilot-window.js';
 import { migrateControl } from './application/control-migration.js';
 import { recover } from './application/recovery.js';
 import { approvedRequest, prepareRun } from './application/prepare.js';
@@ -28,6 +29,12 @@ import { outputMode, renderResult, renderError, errorPayload, toJson, type View 
 import { REQUEST_MAX_BYTES } from './domain/run.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+async function readPilotLimits(path: string) {
+  const bytes = await readBoundedEvidenceFile(resolve(path), 8192);
+  // Parser errors can include private text from a file supplied by mistake.
+  try { return parsePilotLimits(JSON.parse(bytes.toString('utf8'))); }
+  catch { throw new Error('Invalid pilot limits file. Check its JSON fields and budget limits.'); }
+}
 const flag = (args: string[], name: string): string | undefined => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
 const requiredFlag = (args: string[], name: string): string => { const value = flag(args, name); if (!value || value.startsWith('--')) throw new Error(`${name} is required`); return value; };
 const repeatedFlag = (args: string[], name: string): string[] => args.flatMap((arg, index) => {
@@ -53,7 +60,7 @@ async function dispatch(args: string[], report: (line: string) => void = line =>
       log.event('begin', {command: args[0]!, ...(installed?.sourceCommit ? {release:installed.sourceCommit} : {})});
       report(`Private diagnostic log: ${log.path}`);
     }
-    if (['start','prepare','cancel','recover','approve','publish','authorize-pilot','revise','define'].includes(args[0] ?? '')) hostRelease=await reserveHost(stateRoot(),'execution',args[0]!);
+    if (['start','prepare','cancel','recover','approve','publish','authorize-pilot','authorize-window','claim-pilot','close-window','revise','define'].includes(args[0] ?? '')) hostRelease=await reserveHost(stateRoot(),'execution',args[0]!);
     let result: unknown;
     switch (args[0]) {
       case 'guide': throw new Error('the guide cannot start from itself');
@@ -87,8 +94,14 @@ async function dispatch(args: string[], report: (line: string) => void = line =>
       case 'enrol': result = await enrol(process.cwd(), flagValue('--config'), binaries(root).openspec, args.includes('--check')); break;
       case 'start': result = await start(root, process.cwd(), await readFile(required('--request'), 'utf8'), controller.signal); break;
       case 'authorize-pilot':
-        if (optional('--limits')) { result=await decide(root,required('--run'),'pilot',parsePilotLimits(JSON.parse((await readBoundedEvidenceFile(resolve(required('--limits')),8192)).toString('utf8'))),controller.signal); break; }
+        if (optional('--limits')) { result=await decide(root,required('--run'),'pilot',await readPilotLimits(required('--limits')),controller.signal); break; }
         result = await decide(root, required('--run'), 'pilot', { expiresAt: Date.parse(required('--expires-at')), budget: { maxModelCalls: Number(required('--max-model-calls')), activeTimeoutMs: Number(required('--active-minutes')) * 60000, maxRepairs: Number(required('--max-repairs')), maxRevisions: Number(required('--max-revisions')) } }, controller.signal); break;
+      case 'authorize-window':
+        result = await authorizeWindow(root, required('--run'), await readPilotLimits(required('--limits')), Number(required('--max-runs')), controller.signal);
+        break;
+      case 'claim-pilot': result = await claimPilot(root, required('--window'), required('--run'), controller.signal); break;
+      case 'window-status': result = await windowStatus(root, required('--window')); break;
+      case 'close-window': result = await closeWindow(root, required('--window'), controller.signal); break;
       case 'approve': { const expectCommit = optional('--expect-commit'); result = await decide(root, required('--run'), 'approve', expectCommit ? { expectCommit } : {}, controller.signal); break; }
       case 'review-page': result = await reviewSpecification(root, required('--run'), args.includes('--open'), controller.signal); break;
       case 'publish':
@@ -100,7 +113,7 @@ async function dispatch(args: string[], report: (line: string) => void = line =>
       }
       case 'migrate-control': result = await migrateControl(root, required('--approver'), controller.signal); break;
       case 'resume': result = await resume(root, required('--run'), controller.signal); break;
-      case 'status': result = await status(flagValue('--run')); break;
+      case 'status': result = await status(root, flagValue('--run')); break;
       case 'cancel': result = await cancel(required('--run'), root); break;
       case 'recover': result = await recover(required('--run'), args.includes('--confirm-stopped'), root); break;
       case 'activate-routing': case 'deactivate-routing': case 'migrate-routing': case 'recover-routing':

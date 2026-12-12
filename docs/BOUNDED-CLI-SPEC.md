@@ -9,9 +9,9 @@ override. [The follow-up review](PR-1-FOLLOWUP-REVIEW.md) owns the findings.
 
 ## Outcome and scope
 
-A supported Mac can qualify its own execution environment, run one explicitly
-authorized bounded CLI pilot, collect real evidence and become accepted without
-waiting for the other Mac. The ordinary path is request, specification decision,
+A supported Mac can qualify its own execution environment and run authorised CLI pilots.
+It can collect evidence and gain acceptance independently of the other Mac.
+The ordinary path is request, specification decision,
 automated build/verification/review, publication decision, human merge and archive.
 The human reviews readable local artifacts; the CLI binds their full identities
 without requiring transcription of four hashes.
@@ -61,9 +61,16 @@ Builder across hosts remains the initial capacity limit.
 
 ### R3: An explicit bounded pilot and real receipt writers
 
-- A pilot authorization names one host, release, repository, run and request,
-  with an expiry and explicit execution/repair budgets. It is an auditable human
-  decision; no generic skip-acceptance switch or persistent readiness bypass.
+- A human authorises one exact pilot or opens a [pilot window](OPERATIONS.md#pilot-windows) at a terminal.
+  Each pilot record identifies the decision, host, release, repository, run, request, expiry and limits.
+  Aegean records each human decision for audit. Neither decision grants release acceptance.
+  Prohibit automatic approval, a generic switch to skip acceptance and any permanent bypass of readiness checks.
+- A window requires local approval. Bind it to the same approver, host, release, control remote, project path, repository, base commit and policy.
+  Permit the initial run and new requests that the coordinator prepares after the decision.
+  Show the operator that these requests can start without further pilot prompts.
+- Fix one to four slots, the budget per slot and a common deadline within 24 hours.
+  Show the total before confirmation. Reserve one slot per run before execution.
+  An exact retry retains its reservation. Closure prevents new reservations. Cancellation never restores a slot.
 - Containment, credential/oracle isolation, supported runtime/image and
   subscription prerequisites must pass **before** untrusted pilot execution.
   The currently failed detached-writer check cannot be waived by pilot mode.
@@ -150,10 +157,9 @@ Builder across hosts remains the initial capacity limit.
    cleanup, interrupted/lost effects and old-client rejection. Demonstrate that
    human waits do not monopolize execution capacity and never permit overlapping
    Builders or stale publication.
-4. Implement pilot, local decision and revision flows, retaining existing repair,
-   active-time and candidate-capacity safeguards. Exercise a complete synthetic
-   lifecycle and negative control, then a separately authorized real bounded
-   pilot. Tests using fake services remain labelled orchestration tests.
+4. Implement individual pilots, pilot windows, local decisions and revisions. Retain the repair, active-time and candidate limits.
+   Test concurrent claims, interruption, closure and expiry. Exercise a complete synthetic lifecycle and a negative control.
+   Obtain separate operator authorisation before a live pilot. Label tests with simulated services as orchestration tests.
 5. Verify install/activation/rollback in temporary homes, run final type/script/
    dependency checks and the complete suite, obtain a fresh independent review
    and exact-candidate publication approval, and observe hosted CI. Human review

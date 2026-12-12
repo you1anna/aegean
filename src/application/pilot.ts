@@ -1,20 +1,22 @@
 import { join } from 'node:path';
 import { open } from 'node:fs/promises';
 import { z } from 'zod';
-import { identityShape, releaseIdentity, readBoundedEvidenceFile } from '../adapters/acceptance-evidence.js';
+import { releaseIdentity, readBoundedEvidenceFile } from '../adapters/acceptance-evidence.js';
 import { assertDecision, type HumanDecision } from '../adapters/human-decision.js';
 import { digest } from '../domain/digest.js';
 import { REQUEST_MAX_BYTES, type Run } from '../domain/run.js';
 import { ExecutionBudget, defaultBudget, remainingExecution } from '../domain/budgets.js';
 import { privateRunDirectory, type LocalRun } from './run-record.js';
-import { DecisionSchema, frozenProject } from './decisions.js';
+import { DecisionSchema, frozenProject, PilotArtifactSchema, type PilotArtifact } from './decisions.js';
+import { WindowCount } from '../domain/pilot-limits.js';
+import { verifyWindowGrant } from './pilot-window-record.js';
 import { budgetStatus } from './usage-budget.js';
-const Artifact = z.object({ schemaVersion: z.literal(1), kind: z.literal('pilot'), host: z.string().uuid(), run: z.string(), repository: z.string(), request: z.string().regex(/^[a-f0-9]{64}$/), projectPolicy: z.string().regex(/^[a-f0-9]{64}$/), release: z.object(identityShape).strict(), expiresAt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), budget: ExecutionBudget, limitsDigest: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
-export type PilotArtifact = z.infer<typeof Artifact>;
-export const PilotRecord = z.object({ artifact: Artifact, decision: DecisionSchema }).strict();
+export type { PilotArtifact } from './decisions.js';
+const IndividualPilot = z.object({ artifact: PilotArtifactSchema, decision: DecisionSchema }).strict();
+export const PilotRecord = z.union([IndividualPilot, IndividualPilot.extend({ slot:WindowCount })]);
 export async function pilotArtifact(root: string, dir: string, local: LocalRun, run: Run, expiresAt: number, budget: ExecutionBudget, limitsDigest?: string): Promise<PilotArtifact> {
   await privateRunDirectory(dir); await frozenProject(local, run, { allowMissingWorktree: true });
-  return Artifact.parse({ schemaVersion: 1, kind: 'pilot', host: run.host, run: run.id, repository: run.repository, request: digest(await readBoundedEvidenceFile(local.sourceRequest, REQUEST_MAX_BYTES)), projectPolicy: run.projectPolicy, release: await releaseIdentity(root), expiresAt, budget, ...(limitsDigest ? {limitsDigest} : {}) });
+  return PilotArtifactSchema.parse({ schemaVersion: 1, kind: 'pilot', host: run.host, run: run.id, repository: run.repository, request: digest(await readBoundedEvidenceFile(local.sourceRequest, REQUEST_MAX_BYTES)), projectPolicy: run.projectPolicy, release: await releaseIdentity(root), expiresAt, budget, ...(limitsDigest ? {limitsDigest} : {}) });
 }
 export async function persistPilot(dir: string, run: Run, artifact: PilotArtifact, decision: HumanDecision): Promise<void> {
   await privateRunDirectory(dir); PilotRecord.parse({ artifact, decision });
@@ -39,9 +41,10 @@ export function repeatedPilot(saved: PilotArtifact, run: string, requested: { ex
   return { alreadyAuthorized: true as const, expiresAt: new Date(saved.expiresAt).toISOString(), budget: saved.budget };
 }
 /** The run and decision-binding checks of a saved pilot record. It reads only; a fault throws. */
-async function assertPilotScope(root: string, dir: string, local: LocalRun, run: Run, saved: z.infer<typeof PilotRecord>): Promise<void> {
+export async function assertPilotScope(root: string, dir: string, local: LocalRun, run: Run, saved: z.infer<typeof PilotRecord>): Promise<void> {
   const actual = await pilotArtifact(root, dir, local, run, saved.artifact.expiresAt, saved.artifact.budget, saved.artifact.limitsDigest);
-  assertDecision(saved.decision, 'pilot', run.id, actual, run.approver);
+  if ('slot' in saved) await verifyWindowGrant(root, local, run, actual, saved.decision, saved.slot);
+  else assertDecision(saved.decision, 'pilot', run.id, actual, run.approver);
   if (digest(JSON.stringify(actual)) !== digest(JSON.stringify(saved.artifact)) || saved.decision.decidedAt >= actual.expiresAt) throw new Error('pilot authorization scope changed');
 }
 export type PilotView = { kind: 'none' } | { kind: 'valid'; budget: ExecutionBudget; expiresAt: number } | { kind: 'expired'; budget: ExecutionBudget; expiresAt: number } | { kind: 'unavailable'; reason: string };
