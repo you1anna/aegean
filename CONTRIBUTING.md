@@ -16,6 +16,7 @@ Use the local script from the repository root:
 
 `setup` installs the pinned runtime and locked dependencies. `check` checks types and script syntax.
 `test` removes old compiled output, builds the source and runs the synthetic suite.
+For a local change, [run selected test files](docs/TESTING.md#fast-local-feedback) with `./scripts/dev focus`.
 For a compile without tests, use `./scripts/dev build`. Use `./scripts/dev help` for the command list.
 The script resolves the checkout from its own location, so paths with spaces work.
 These commands do not install a release, start a VM or call models.

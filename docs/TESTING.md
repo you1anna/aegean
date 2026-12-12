@@ -58,21 +58,47 @@ Before the operator chooses an action, ask what preparation will do. Record the 
 
 ## Fast local feedback
 
-Run only the pure workflow tests after a small rule change:
+### Run selected files
+
+After [setup](../CONTRIBUTING.md#check-the-source), select one or more files from `test/`.
+Use the exact file name without `.test.ts` or `.test.mjs`.
+For example, check the workflow rules and role prompts together.
 
 ```sh
-npm run test:quick
+./scripts/dev focus workflow prompts
+```
+
+The command rejects unknown, repeated or ambiguous names before it clears `dist/`.
+It uses the pinned Node version, builds once and runs one file at a time.
+Each test has a five-minute limit, including script tests such as `dev-script`.
+The full suite applies this limit only to TypeScript tests.
+
+The output lists the selected files and totals. It omits the names of tests that pass.
+Failures, diagnostics, skipped tests and tasks marked `TODO` stay visible.
+If a test fails, correct the cause and repeat the command.
+If an interruption leaves a lock, follow the [source lock procedure](../CONTRIBUTING.md#check-the-source).
+Before a PR, run the [full checks](#check-a-change).
+
+### Check a workflow rule
+
+For a small rule change, run only the pure workflow tests.
+
+```sh
+mise exec -- npm run test:quick
 ```
 
 This command builds the source and applies a ten-second limit per test. Compilation sits outside that limit.
 It uses no model CLI, Docker or verifier VM. Do not add live provider calls to this test file.
 
-For one integration case, build once and select the test:
+### Check one integration case
+
+For one case, build once and select the test by name.
+Check that the output names the expected case. If no name matches, Node can report a pass for the file alone.
 
 ```sh
-npm run build
-node --test --test-concurrency=1 --test-timeout=300000 \
-  --test-name-pattern='lost suite-push acknowledgement' dist/test/coordinator.test.js
+./scripts/dev build &&
+  mise exec -- node --test --test-concurrency=1 --test-timeout=300000 \
+    --test-name-pattern='lost suite-push acknowledgement' dist/test/coordinator.test.js
 ```
 
 Inspect the selected test's dependencies before assuming it is offline.

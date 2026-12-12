@@ -4,13 +4,15 @@ repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 case "${1:-help}" in
   help|--help|-h)
     echo 'Usage: ./scripts/dev setup|build|check|test'
+    echo '       ./scripts/dev focus NAME [NAME ...]'
+    echo 'focus: clean build and selected test files with concise results. Example: ./scripts/dev focus workflow prompts'
     echo 'setup: pinned runtime and locked dependencies; build: clean compile; check: types and scripts; test: clean build and synthetic tests'
     echo 'Requires mise. No task installs Aegean, starts a VM or calls models.'
     exit 0 ;;
-  setup|build|check|test) ;;
+  setup|build|check|test) [ "$#" -eq 1 ] || { echo 'Tasks take no extra arguments' >&2; exit 2; } ;;
+  focus) [ "$#" -gt 1 ] || { echo 'Usage: ./scripts/dev focus NAME [NAME ...]' >&2; exit 2; } ;;
   *) echo "Unknown task: $1. Run ./scripts/dev help" >&2; exit 2 ;;
 esac
-[ "$#" -eq 1 ] || { echo 'Tasks take no extra arguments' >&2; exit 2; }
 command -v mise >/dev/null 2>&1 || { echo 'mise is required. Install it using https://mise.jdx.dev/getting-started.html' >&2; exit 1; }
 cd "$repo"
 [ ! -L .aegean ] || { echo 'Refusing symlink task state' >&2; exit 1; }
@@ -48,4 +50,4 @@ if [ "$1" = setup ]; then
   mise trust "$repo/mise.toml"
   mise install
 fi
-MISE_AUTO_INSTALL=0 mise exec -- node "$repo/scripts/dev-tasks.mjs" "$1"
+MISE_AUTO_INSTALL=0 mise exec -- node "$repo/scripts/dev-tasks.mjs" "$@"
