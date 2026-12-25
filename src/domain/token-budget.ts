@@ -12,12 +12,33 @@ export function tokenStatus(entries: TokenLedger, policy: TokenPolicy) {
   safeInteger.parse(consumed + reserved);
   return { enforcement: policy.enforcement, consumed, reserved, remaining: Math.max(0, policy.maxTokensPerRun - consumed - reserved), unknown, exceeded: exceeded || consumed >= policy.maxTokensPerRun };
 }
-export function reserveTokens(entries: TokenLedger, key: string, policy: TokenPolicy): TokenLedger {
+export interface Admission {
+  calls: number;
+  tokens: ReturnType<typeof tokenStatus> | null;
+  perCall: number;
+}
+
+function callBlock(usage: Admission, maxCalls: number) {
+  const { tokens, perCall, calls } = usage;
+  if (!tokens) return 'explicit token policy required before model execution';
+  if (tokens.unknown) return 'unknown token usage; allowance remains reserved';
+  if (calls >= maxCalls) return 'model-call usage budget exhausted; no process started';
+  if (tokens.enforcement === 'strict') return 'strict token caps unsupported by the pinned subscription adapters; no process started';
+  if (tokens.exceeded || tokens.remaining < perCall) return 'token allowance exhausted; no process started';
+  return undefined;
+}
+
+export function pausedCallBlock(state: string | undefined, usage: Admission, maxCalls: number) {
+  if (!state || !['requested', 'spec-approved', 'building', 'reviewing'].includes(state)) return undefined;
+  return callBlock(usage, maxCalls);
+}
+
+export function reserveTokens(entries: TokenLedger, key: string, policy: TokenPolicy, maxCalls = Number.MAX_SAFE_INTEGER): TokenLedger {
   if (!/^[\w-]+$/.test(key) || ['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error('invalid token effect key');
-  const status = tokenStatus(entries, policy);
-  if (policy.enforcement === 'strict') throw new Error('strict token caps unsupported by the pinned subscription adapters; no process started');
+  const tokens = tokenStatus(entries, policy);
   if (Object.hasOwn(entries, key)) return entries;
-  if (status.exceeded || status.remaining < policy.maxTokensPerCall) throw new Error('token allowance exhausted; no process started');
+  const blocked = callBlock({ calls: Object.keys(entries).length, tokens, perCall: policy.maxTokensPerCall }, maxCalls);
+  if (blocked) throw new Error(blocked);
   return { ...entries, [key]: { allowance: policy.maxTokensPerCall } };
 }
 export function settleTokens(entries: TokenLedger, key: string, total: number): TokenLedger {

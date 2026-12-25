@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -447,5 +447,54 @@ test('a damaged anchor blocks execution but recovery records unknown evidence an
     assert.deepEqual((await f.ledger()).repositories, {});
     await assert.rejects(readFile(join(folder(f, id), 'executing', 'owner.json')), { code: 'ENOENT' });
     assert.deepEqual((await f.events()).filter(event => event.role).map(event => event.role), ['scout']);
+  } finally { await f.cleanup(); }
+});
+
+test('a completed provider error does not prove that a pilot recovered an interruption', async () => {
+  const f = await fixture(options);
+  try {
+    const id = await prepare(f, 'Print ok.');
+    await decision(f, id, 'pilot');
+    await f.scenario({ quotaRole: 'scout', missingUsage: 'scout' });
+    assert.match((await f.resume()).stderr, /unknown token/);
+    assert.match(success(await f.cli(['recover', '--run', id, '--confirm-stopped'])).action, /cancel/i);
+    await assert.rejects(read(join(folder(f, id), 'evidence-receipts.json')), { code: 'ENOENT' });
+  } finally { await f.cleanup(); }
+});
+
+test('a local fault preserves the archive retry and expiry blocks even a delivered archive', async () => {
+  const f = await fixture(options);
+  try {
+    const id = await prepare(f, 'Print ok.'), dir = folder(f, id);
+    await decision(f, id, 'pilot');
+    success(await f.resume()); await decision(f, id, 'approve'); success(await f.resume());
+    await decision(f, id, 'publish'); success(await f.resume()); await f.merge();
+    await f.scenario({ merged: true, pushBefore: 'archive' });
+    assert.match((await f.resume()).stderr, /publication unconfirmed/);
+    success(await f.cli(['recover', '--run', id, '--confirm-stopped']));
+    assert.equal((await read(join(dir, 'observations.json'))).observations['recovery:interruption'], undefined);
+    await assert.rejects(read(join(dir, 'evidence-receipts.json')), { code: 'ENOENT' });
+    const { commit } = await read(join(dir, 'archive-0.json'));
+    const extra = join(dir, 'archive-work-0', 'untracked');
+    await writeFile(extra, 'Unrelated file');
+    assert.match((await f.resume()).stderr, /archive worktree differs/);
+    assert.equal((await read(join(dir, 'model-budget.json'))).reservations['archive-1'], undefined);
+    await unlink(extra);
+    // Stop the ledger update after the original archive commit reaches main.
+    const final = join(dir, 'archive.json');
+    await mkdir(final);
+    assert.notEqual((await f.resume()).code, 0);
+    assert.equal(await f.realGit(['--git-dir', f.remote, 'rev-parse', 'main']), commit);
+    await rmdir(final);
+    const expiry = (await read(join(dir, 'pilot.json'))).artifact.expiresAt;
+    const expired = await afterExpiry(f, new Date(expiry).toISOString(), ['resume', '--run', id]);
+    assert.notEqual(expired.code, 0); assert.match(expired.stderr, /expired/);
+    assert.equal((await f.current()).state, 'merged');
+    await assert.rejects(read(final), { code: 'ENOENT' });
+    success(await f.resume());
+    assert.equal((await read(final)).archiveCommit, commit);
+    assert.equal((await f.current()).state, 'archived');
+    assert.equal((await f.events()).filter(event => event.effect === 'archive').length, 1);
+    assert.equal((await f.events()).filter(event => event.kind === 'archive').length, 2);
   } finally { await f.cleanup(); }
 });

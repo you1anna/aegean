@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-export interface Result { code: number; stdout: string; stdoutBytes?: Buffer; stderr: string; durationMs: number; interrupted: boolean; termination?: 'aborted' | 'timeout' | 'output-limit' | 'descendant-survived' }
+export interface Result { code: number; providerExit?: number; stdout: string; stdoutBytes?: Buffer; stderr: string; durationMs: number; interrupted: boolean; termination?: 'aborted' | 'timeout' | 'output-limit' | 'descendant-survived' }
 export interface Options { cwd?: string; env?: NodeJS.ProcessEnv; input?: string; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; captureStdoutBytes?: boolean }
 export async function command(file: string, args: readonly string[], options: Options = {}): Promise<Result> {
   const started = Date.now(); const limit = options.maxBytes ?? 1024 * 1024;

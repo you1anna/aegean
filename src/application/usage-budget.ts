@@ -12,7 +12,7 @@ import { reserveTokens, settleTokens, tokenStatus, type TokenLedger } from '../d
 import { CallIdentitySchema, settleModelUsage, type ModelCall } from './model-call.js';
 import { claimRoleEffect, completeRoleEffect, roleResult, type RoleRecord } from './role-result.js';
 const integer = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const Budget = z.object({ schemaVersion: z.literal(1), policyIdentity: z.string(), tokenPolicy: TokenPolicySchema.optional(), reservations: z.record(z.string().regex(/^[\w-]+$/), z.object({ kind: z.enum(['model', 'execution']), timeoutMs: integer.positive(), durationMs: integer.optional(), call: CallIdentitySchema.optional(), allowance: integer.positive().optional(), consumed: integer.optional() }).strict()) }).strict().superRefine((value, context) => {
+const Budget = z.object({ schemaVersion: z.literal(1), policyIdentity: z.string(), tokenPolicy: TokenPolicySchema.optional(), reservations: z.record(z.string().regex(/^[\w-]+$/), z.object({ kind: z.enum(['model', 'execution']), timeoutMs: integer.positive(), durationMs: integer.optional(), call: CallIdentitySchema.optional(), allowance: integer.positive().optional(), consumed: integer.optional(), stopped: z.literal(true).optional() }).strict()) }).strict().superRefine((value, context) => {
   if (value.tokenPolicy && Object.values(value.reservations).some(item => item.kind === 'model' && (!item.call || item.allowance === undefined))) context.addIssue({ code: 'custom', message: 'model token reservation is incomplete' });
 });
 async function read(dir: string) {
@@ -31,7 +31,8 @@ function tokenEntries(value: Awaited<ReturnType<typeof read>>): TokenLedger {
 }
 export async function budgetStatus(dir: string) {
   const value = await read(dir); const entries = Object.values(value.reservations);
-  return { tokens: value.tokenPolicy ? tokenStatus(tokenEntries(value), value.tokenPolicy) : null, calls: entries.filter(item => item.kind === 'model').length, maxCalls: POLICY.maxModelCalls, activeMs: entries.reduce((sum, item) => sum + (item.durationMs ?? item.timeoutMs), 0), uncertain: entries.filter(item => item.durationMs === undefined).length };
+  return { perCall: value.tokenPolicy?.maxTokensPerCall ?? 0, unresolved: entries.some(item => item.kind === 'model' && item.stopped && item.consumed === undefined),
+    tokens: value.tokenPolicy ? tokenStatus(tokenEntries(value), value.tokenPolicy) : null, calls: entries.filter(item => item.kind === 'model').length, maxCalls: POLICY.maxModelCalls, activeMs: entries.reduce((sum, item) => sum + (item.durationMs ?? item.timeoutMs), 0), uncertain: entries.filter(item => item.durationMs === undefined).length };
 }
 /** Short reservation lock, never held during a provider call; outer run lock owns execution. */
 async function budgetedEffect(dir: string, key: string, timeoutMs: number, maxCalls: number, invoke: () => Promise<Result>, kind: 'model' | 'execution', call?: ModelCall): Promise<Result> {
@@ -45,12 +46,10 @@ async function budgetedEffect(dir: string, key: string, timeoutMs: number, maxCa
     if (call && identity(value.tokenPolicy) !== call.budgetIdentity) throw new Error('token budget policy differs from frozen project');
     if (!Object.hasOwn(value.reservations, key)) {
       if (Object.keys(value.reservations).length >= 128) throw new Error('execution effect capacity exhausted');
-      if (kind === 'model' && Object.values(value.reservations).filter(item => item.kind === 'model').length >= maxCalls) throw new Error('model-call usage budget exhausted; no process started');
       if (call) {
         if (!value.tokenPolicy) throw new Error('explicit token policy required before model execution');
         const tokens = tokenEntries(value);
-        if (tokenStatus(tokens, value.tokenPolicy).unknown) throw new Error('unknown token usage; reconcile prior effects before another call');
-        const reserved = reserveTokens(tokens, key, value.tokenPolicy)[key]!;
+        const reserved = reserveTokens(tokens, key, value.tokenPolicy, maxCalls)[key]!;
         value.reservations[key] = { kind, timeoutMs, call: CallIdentitySchema.parse(callIdentity(call)), allowance: reserved.allowance };
       } else {
         if (kind === 'model' && value.tokenPolicy) throw new Error('model identity required before token admission');
@@ -109,45 +108,88 @@ export async function recoverBudgetLock(dir: string): Promise<void> {
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
   await rm(marker, { recursive: true });
 }
-export async function settleUnknownBudget(dir: string): Promise<void> {
-  const value = await read(dir);
-  for (const reservation of Object.values(value.reservations)) reservation.durationMs ??= reservation.timeoutMs;
-  await atomicJson(join(dir, 'model-budget.json'), value);
-}
-
 export const budgetedRole = (dir: string, key: string, timeoutMs: number, maxCalls: number, invoke: () => Promise<Result>, call: ModelCall) => budgetedEffect(dir, key, timeoutMs, maxCalls, invoke, 'model', call);
 export const budgetedExecution = (dir: string, key: string, timeoutMs: number, invoke: () => Promise<Result>) => budgetedEffect(dir, key, timeoutMs, POLICY.maxModelCalls, invoke, 'execution');
 
-/** Reconcile a confirmed result before classifying an interrupted launch. */
-export async function reconcileCompletedBudget(dir: string): Promise<void> {
+type BudgetRecord = z.infer<typeof Budget>;
+type Reservation = BudgetRecord['reservations'][string];
+
+async function savedResult(dir: string, key: string, reservation: Reservation, value: BudgetRecord): Promise<Result | undefined> {
+  const saved = JSON.parse((await readBoundedEvidenceFile(join(dir, 'effects', `${key}.json`), 8_000_000)).toString('utf8'));
+  if (saved.key !== key || saved.timeoutMs !== reservation.timeoutMs) throw new Error('effect identity differs from reservation');
+  if (saved.status === 'running' && Number.isSafeInteger(saved.startedAt) && saved.startedAt > 0 && !saved.result) return undefined;
+  if (saved.status !== 'completed') throw new Error('invalid effect state');
+  const result: Result = saved.result;
+  if (!Number.isSafeInteger(result?.durationMs) || result.durationMs < 0 ||
+      reservation.durationMs !== undefined && reservation.durationMs !== result.durationMs) throw new Error('invalid completed effect duration');
+  if (reservation.call && (reservation.call.budgetIdentity !== identity(value.tokenPolicy) ||
+      reservation.allowance !== value.tokenPolicy?.maxTokensPerCall || !Number.isSafeInteger(result.code) ||
+      typeof result.stdout !== 'string' || typeof result.interrupted !== 'boolean')) throw new Error('invalid completed model effect');
+  return result;
+}
+
+interface Recovery {
+  merged: boolean;
+  event: number;
+  pause: (activeMs: number) => Promise<void>;
+  recordInterruption: (keys: string[]) => Promise<void>;
+}
+
+/** Only explicit recovery can accept final counts from a failed call or confirm a stopped attempt. */
+export async function reconcileCompletedBudget(dir: string, recovery?: Recovery) {
   const value = await read(dir);
+  const interrupted: string[] = [];
   for (const [key, reservation] of Object.entries(value.reservations)) {
-    if (reservation.durationMs !== undefined && (!reservation.call || reservation.consumed !== undefined)) continue;
-    let saved;
-    try { saved = JSON.parse((await readBoundedEvidenceFile(join(dir, 'effects', `${key}.json`), 8_000_000)).toString('utf8')); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
-    if (saved.key !== key) throw new Error('effect identity differs from reservation');
-    if (saved.status === 'completed') {
-      const duration = saved.result?.durationMs;
-      if (!Number.isSafeInteger(duration) || duration < 0) throw new Error('invalid completed effect duration');
-      reservation.durationMs = duration;
-      if (reservation.call) {
-        const total = await settleModelUsage(dir, key, reservation.call, saved.result, POLICY_IDENTITY);
+    if (reservation.stopped) continue;
+    const archive = recovery?.merged && key.startsWith('archive-');
+    if (!archive && reservation.durationMs !== undefined && (!reservation.call || reservation.consumed !== undefined)) continue;
+    let result: Result | undefined, malformed = false;
+    try { result = await savedResult(dir, key, reservation, value); }
+    catch (error) {
+      malformed = (error as NodeJS.ErrnoException).code !== 'ENOENT';
+      if (malformed && !(recovery && reservation.call)) throw error;
+    }
+    if (result) {
+      reservation.durationMs = result.durationMs;
+      const call = reservation.call;
+      if (call) {
+        const failed = result.code !== 0 || result.interrupted;
+        const current = recovery && key.endsWith(`-${recovery.event}`);
+        if (failed && current) await recovery.pause(result.durationMs);
+        const total = await settleModelUsage(dir, key, call, result, POLICY_IDENTITY, Boolean(recovery));
         if (total !== null) reservation.consumed = settleTokens(tokenEntries(value), key, total)[key]!.consumed!;
       }
     }
+    if (recovery && (!result || reservation.call && reservation.consumed === undefined || archive && (result.code !== 0 || result.interrupted))) {
+      // A normal failure or a damaged result is not evidence of a process interruption.
+      if (!result && !malformed && reservation.durationMs === undefined) interrupted.push(key);
+      await recovery.pause(reservation.durationMs ?? reservation.timeoutMs);
+      reservation.durationMs ??= reservation.timeoutMs;
+      reservation.stopped = true;
+    }
   }
+  // Write the observation first. If we stop here, the next recovery can still record it.
+  if (recovery && interrupted.length) await recovery.recordInterruption(interrupted);
   await atomicJson(join(dir, 'model-budget.json'), value);
 }
 
 function callIdentity(call: ModelCall) { const { assertOwned: _fence, ...value } = call; return value; }
 
-export async function nextArchiveAttempt(dir: string): Promise<number> {
+/** The archive uses attempt numbers, independent of the workflow event index. */
+export async function archiveAttempts(dir: string) {
   const value = await read(dir);
-  const attempts = Object.entries(value.reservations).filter(([key]) => key.startsWith('archive-'));
-  if (attempts.some(([, item]) => item.durationMs === undefined)) throw new Error('unknown archive outcome; explicit recovery required');
-  if (attempts.length > POLICY.maxInfrastructureRetries) throw new Error('archive retry budget exhausted');
-  return attempts.length;
+  const keys = Object.keys(value.reservations).filter(key => key.startsWith('archive-'));
+  if (keys.length > POLICY.maxInfrastructureRetries + 1) throw new Error('invalid archive attempt count');
+  return Promise.all(keys.sort().map(async (key, i) => {
+    const item = value.reservations[key]!;
+    if (key !== `archive-${i}` || item.kind !== 'execution' || item.call) throw new Error('invalid archive reservation');
+    const result = await savedResult(dir, key, item, value).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return undefined;
+    });
+    const success = result?.code === 0 && !result.interrupted;
+    return { index: i, stopped: item.stopped, completed: success ? result.stdout : undefined };
+  }));
 }
 
 /** Zero duration alone does not prove that a prepared run has had no effects. */

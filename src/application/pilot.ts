@@ -61,11 +61,16 @@ export async function pilotView(root: string, dir: string, local: LocalRun, run:
   catch { return { kind: 'unavailable', reason: 'The pilot record does not match this run, its decision or this release.' }; }
   return { kind: saved.artifact.expiresAt <= now ? 'expired' : 'valid', budget: saved.artifact.budget, expiresAt: saved.artifact.expiresAt };
 }
-export async function executionAuthorization(root: string, dir: string, local: LocalRun, run: Run, ordinaryReady: boolean) {
+export async function checkRunAuthority(root: string, dir: string, local: LocalRun, run: Run, ordinaryReady: boolean) {
   const saved = await savedPilot(dir);
   // A pilot's limits continue to apply even if ordinary acceptance arrives later.
   if (saved) await assertPilotScope(root, dir, local, run, saved);
   else if (!ordinaryReady) throw new Error(`Pilot authorization required: aegean authorize-pilot --run ${run.id}; ordinary acceptance is pending`);
+  if (saved && Date.now() >= saved.artifact.expiresAt) throw new Error('pilot authorization expired');
+  return saved;
+}
+export async function executionAuthorization(root: string, dir: string, local: LocalRun, run: Run, ordinaryReady: boolean) {
+  const saved = await checkRunAuthority(root, dir, local, run, ordinaryReady);
   const budget = saved?.artifact.budget ?? defaultBudget;
   const usage = await budgetStatus(dir);
   const remainingMs = remainingExecution(run, budget, usage.activeMs, Date.now(), saved?.artifact.expiresAt);

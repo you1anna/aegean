@@ -12,7 +12,7 @@ export function reportedUsage(text: string): Usage {
 export interface ProviderUsage extends Usage { total: number | null; model: string | null; source: string }
 const object = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 /** CLI-specific final events, not intermediate message usage or dollar estimates. */
-export function providerUsage(text: string, provider: 'claude' | 'codex'): ProviderUsage {
+export function providerUsage(text: string, provider: 'claude' | 'codex', requireFinal = false): ProviderUsage {
   const source = provider === 'claude' ? 'claude-result-usage' : 'codex-turn-completed';
   const unknown = (): ProviderUsage => ({ input: null, output: null, cachedInput: null, total: null, model: null, source });
   let events: Record<string, unknown>[];
@@ -23,6 +23,22 @@ export function providerUsage(text: string, provider: 'claude' | 'codex'): Provi
   } catch {
     try { events = text.trim().split('\n').filter(Boolean).map(line => { const value: unknown = JSON.parse(line); if (!object(value)) throw new Error(); return value; }); }
     catch { return unknown(); }
+  }
+  if (requireFinal) {
+    // A failed process can leave an earlier, complete turn before an unfinished one.
+    if (provider === 'claude') {
+      if (events.length !== 1 || events[0]?.type !== 'result') return unknown();
+    } else {
+      if (events.at(-1)?.type !== 'turn.completed') return unknown();
+      let pending = false;
+      for (const event of events) {
+        if (event.type === 'turn.started') {
+          if (pending) return unknown();
+          pending = true;
+        }
+        if (event.type === 'turn.completed') pending = false;
+      }
+    }
   }
   const models = new Set<string>();
   for (const event of events) {

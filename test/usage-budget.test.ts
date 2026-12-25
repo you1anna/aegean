@@ -125,3 +125,40 @@ test('a completed effect keeps its original context identity when candidate HEAD
   const recorded = JSON.parse(await readFile(join(dir, 'usage/builder.json'), 'utf8'));
   assert.equal(recorded.contextDigest, call.contextDigest); assert.equal(recorded.generation, 1);
 }));
+
+test('explicit recovery uses a final Claude error report once and charges only the call duration', async () => fixture(async dir => {
+  const { reconcileCompletedBudget } = await import('../src/application/usage-budget.js');
+  const stdout = JSON.stringify({ ...JSON.parse(result.stdout), model: call.profile.model, is_error: true });
+  await assert.rejects(budgetedRole(dir, 'scout-0-4', 120000, 5, async () => ({ ...result, code: 1, stdout })), /unknown token/);
+  const path = join(dir, 'effects/scout-0-4.json');
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  await writeFile(path, JSON.stringify({ ...saved, startedAt: 1 }));
+  const durations: number[] = [];
+  const recovery = { event: 4, merged: false, recordInterruption: async () => assert.fail('no interruption'), pause: async (ms: number) => { durations.push(ms); } };
+  await reconcileCompletedBudget(dir, recovery); await reconcileCompletedBudget(dir, recovery);
+  assert.deepEqual(durations, [5]);
+  assert.equal((await budgetStatus(dir)).tokens?.consumed, 15);
+  assert.equal((await budgetStatus(dir)).calls, 1);
+}));
+
+test('a signal, host failure or incomplete provider result cannot settle failed Builder usage', async () => {
+  const { reconcileCompletedBudget } = await import('../src/application/usage-budget.js');
+  const profile = POLICY.models.roles.builder.baseline;
+  const turn = { type: 'turn.completed', usage: { input_tokens: 3, output_tokens: 5 } };
+  const stdout = JSON.stringify({ ...turn, model: profile.model });
+  const failed = { ...result, code: 1, providerExit: 1, stdout };
+  for (const effect of [
+    { ...result, code: 1, stdout }, // A host import or bridge failure has no direct provider exit.
+    { ...failed, code: 128, providerExit: 128 }, { ...failed, interrupted: true },
+    { ...failed, stdout: JSON.stringify(turn) }, { ...failed, stdout: '{}' },
+    { ...failed, stdout: stdout + '\n{"type":"turn.started"}' },
+    { ...failed, stdout: '{"type":"turn.started"}\n{"type":"turn.started"}\n' + stdout },
+    { ...failed, stdout: stdout + '\n{"type":"message"}' },
+    { ...failed, stdout: stdout.replace('"input_tokens":3', '"input_tokens":-1') },
+  ]) await fixture(async dir => {
+    await assert.rejects(invokeRole(dir, 'builder-0-1', 100, 5, async () => effect, { ...call, role: 'builder', profile }), /unknown token/);
+    await reconcileCompletedBudget(dir, { event: 1, merged: false, recordInterruption: async () => assert.fail('no interruption'), pause: async () => {} });
+    const status = await budgetStatus(dir);
+    assert.equal(status.tokens?.reserved, 100); assert.equal(status.unresolved, true);
+  });
+});

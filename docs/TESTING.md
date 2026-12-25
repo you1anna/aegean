@@ -49,6 +49,7 @@ Before the operator chooses an action, ask what preparation will do. Record the 
 | Fresh role calls, exact role prompts and bounded context | [Model context](../test/model-context.test.ts), [prompts](../test/prompts.test.ts) and [coordinator](../test/coordinator.test.ts). |
 | Concurrent ownership and stale owner rejection | [Ledger permits](../test/ledger-permits.test.ts) and [ownership recovery](../test/ownership.test.ts). |
 | New requests, slot limits, concurrent claims, interruption and closure | [Pilot windows](../test/pilot-window.test.ts) and [window limits](../test/window-rules.test.ts). |
+| Provider errors and interrupted archives | [Run recovery](../test/run-recovery.test.ts) and [token charges](../test/usage-budget.test.ts). |
 | Interrupted effects, imports and publication | [Coordinator](../test/coordinator.test.ts), [Builder import](../test/builder-import.test.ts) and [process recovery](../test/process-recovery.test.ts). |
 | Git hooks, filters and configuration isolation | [Git safety](../test/git-safety.test.ts). |
 | Saved requests | [Guide tests](../test/guide.test.ts) check the full file display, the explicit choices, the digest and base passed to preparation, and a fresh review after failure. |

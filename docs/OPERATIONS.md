@@ -394,6 +394,7 @@ The guide runs the same commands as the sections below. It prints a command befo
 It adds no permission and replaces no check. You type each authorisation and approval confirmation yourself.
 After the specification approval, the first choice is **Continue to the tests and the build**. In a later stage, **Stop here** is the first choice.
 The later stages use the commands in this document.
+If a token count is unknown, the guide shows the [recovery steps](#recover-a-run-after-a-provider-error).
 
 The guide keeps private requests in `~/.local/state/aegean/requests/` and your last pilot limits in `~/.local/state/aegean/pilot-limits.json`.
 Press Ctrl-C to stop the guide. If you already prepared a run, open the guide again to continue it.
@@ -801,7 +802,7 @@ resource records to force progress.
 
 | Problem | Action |
 | --- | --- |
-| Authentication or quota | Restore subscription access. If usage is unknown, reconcile the effect before another call. Never substitute API credentials. |
+| Authentication or quota | Restore subscription access. If token use is unknown, [check the saved report](#recover-a-run-after-a-provider-error). Never substitute API credentials. |
 | Oversized review | Split the request or use a reviewed adapter. Repeated resume cannot turn an incomplete review into a pass. |
 | Uncertain push result | Read the remote revision and event IDs before a retry. A lost response does not prove the action failed. |
 | Another host owns the run | Stop. Recovery or transfer requires an operator decision; no timeout permits takeover. |
@@ -818,7 +819,36 @@ aegean recover --run ID --confirm-stopped
 Recovery rejects a live coordinator. It also rejects a lock with no owner record,
 which can mean that a process has just started. An absent owner record needs a
 separate process audit. Never race a new process by deleting its marker.
-Read status before an explicit resume.
+Recovery checks the saved records. It does not call a model, repeat a push or start the archive.
+If recovery itself stops, check the processes again before you repeat the command.
+If recovery reports `evidenceWarning`, it completed the checks and kept the charge.
+Do not use this result as proof of release acceptance.
+A pilot needs the release that the operator authorised. An upgrade cannot repair a pilot on an earlier release.
+
+### Recover a run after a provider error
+
+1. Restore subscription access.
+2. [Check that the processes stopped and recover the run](#process-crash-or-retained-lock).
+3. Read the token counts and the next step with `aegean status --run ID`.
+4. If status permits another call, use `aegean resume --run ID`. The run keeps its approvals and tests.
+5. If the count stays unknown, use `aegean cancel --run ID`. Do not edit the charge.
+
+Recovery needs a [complete final report](MODEL-USAGE.md#usage-and-recovery).
+For example, a failed Builder call without a model name cannot supply this proof.
+Synthetic tests cover these reports. Live provider errors can give different results.
+
+### Recover an archive after the merge
+
+1. [Check that the processes stopped and recover the run](#process-crash-or-retained-lock).
+2. Read the next step with `aegean status --run ID`. The run keeps the human merge.
+3. If status permits it, use `aegean resume --run ID`. Aegean checks the archive commit on `main` first.
+
+If the commit reached `main`, Aegean can finish the records without another push.
+This check needs valid authorisation, even when the run has no active time left.
+If the commit did not arrive, the run permits one retry within its time limit.
+Aegean preserves partial files and uses a clean worktree for a new archive.
+If the proposal changed, the records disagree or the retry failed, stop for operator review.
+Do not merge again or force a push.
 
 ### Stopped idea
 

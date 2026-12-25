@@ -63,7 +63,11 @@ export async function containedBuilder(binary: string, prompt: string, worktree:
     await atomicJson(join(dir, 'builder-context-usage.json'), output.status());
     if (output.status().exhausted) throw new Error('cumulative Builder tool output limit reached');
     if (deadline.aborted) throw new Error('Builder deadline or operator cancellation interrupted execution');
-    if (result.code !== 0 || result.interrupted) return result;
+    if (result.code !== 0 || result.interrupted) {
+      // Only a direct CLI failure can carry final usage. A host fault below also returns code 1.
+      result.providerExit = result.code;
+      return result;
+    }
     const snapshot = await session.finish();
     await importBuilderSnapshot(worktree, before, snapshot, dir, ['aegean.json', `openspec/changes/${runId}`], deadline);
     return result;

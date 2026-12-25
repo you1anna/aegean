@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { candidateGit, candidateGitChecked } from '../adapters/candidate-git.js';
 import { transition } from '../domain/workflow.js';
 import { digest, identity } from '../domain/digest.js';
+import { pausedCallBlock } from '../domain/token-budget.js';
 import { POLICY } from '../domain/workflow-policy.js';
 import { TERMINAL_STATES, assertRunPolicy, isTerminal, type Event, type Run } from '../domain/run.js';
 import { selectModel, type ModelRole, type ModelProfile } from '../domain/model-policy.js';
@@ -87,7 +88,11 @@ export class RunSession {
     const readiness = await doctor(this.root); this.ordinaryReady = readiness.fullWorkflowReady;
     if (!OUTSIDE_EXECUTION.includes(this.run.state)) {
       if (!readiness.prerequisitesReady) return { run: this.run, blocked: 'Native containment, verifier and subscription prerequisites must pass before execution; run aegean doctor --json' };
-      await this.authorization();
+      const { usage, budget } = await this.authorization();
+      if (this.run.state === 'paused') {
+        const blocked = pausedCallBlock(this.run.resumeState, usage, budget.maxModelCalls);
+        if (blocked) throw new Error(blocked);
+      }
     }
     return undefined;
   }
