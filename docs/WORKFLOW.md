@@ -69,6 +69,7 @@ The [isolation diagram](ARCHITECTURE.md#protected-verification) shows what stays
 Inspect the diff, test results and findings. Your publication approval binds the exact candidate and its evidence.
 Aegean then pushes the candidate for a pull request. If the code changes, the new candidate needs fresh verification and review.
 You decide whether to merge. After Aegean confirms the merge, it archives the specification and releases ownership of the run.
+If the archive stops, [recover the same run](OPERATIONS.md#recover-an-archive-after-the-merge).
 
 ## Run the workflow
 

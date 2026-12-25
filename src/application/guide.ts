@@ -35,7 +35,7 @@ interface Listing { runs: { id: string; host: string; state: string }[] }
 interface ProjectCheck { base: string; project: { repository: string }; agentContext: { digest: string; files: { path: string; bytes: number; required: boolean }[]; omitted: string[]; bytes: number; limitBytes: number } }
 interface Prepared { id: string; reused: boolean }
 interface Resumed { blocked?: string; action?: string; pr?: number }
-interface RunStatus { state: State; pilotState?: string; reason?: string; error?: string; spec?: string; specCommit?: string; pilot?: { expiresAt: string }; specification?: string; review?: ReviewSummary; next?: string[] }
+interface RunStatus { state: State; blocked?: string; pilotState?: string; reason?: string; error?: string; spec?: string; specCommit?: string; pilot?: { expiresAt: string }; specification?: string; review?: ReviewSummary; next?: string[] }
 /** The verified summary that the operator saw, and the recorded commit that it describes. Approve names this commit. */
 interface Reviewed { specCommit: string; summary: ReviewModel }
 type Mode = { label: string; echo?: boolean } | 'terminal';
@@ -399,6 +399,11 @@ async function runLoop(g: Guide, id: string, readiness: Readiness): Promise<void
     g.ui.step(`Run ${id.slice(-8)}: ${status.state}`);
     if (status.pilotState === 'unavailable' && !ENDED.includes(status.state)) {
       g.ui.warn('The pilot record is unavailable. Inspect it on the owner host.');
+      return;
+    }
+    if (status.state === 'paused' && status.blocked) {
+      g.ui.warn(status.blocked);
+      for (const step of status.next ?? []) g.ui.say(step);
       return;
     }
     if (status.state !== 'spec-drafted') reviewed = undefined;

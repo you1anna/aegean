@@ -6,6 +6,9 @@ import { GitLedger } from '../adapters/ledger.js';
 import { hostConfig, stateRoot, binaries, requireSubscriptions } from './runtime.js';
 import { prepareRun } from './prepare.js';
 import { reserveHost } from '../adapters/host-activity.js';
+import { pausedCallBlock } from '../domain/token-budget.js';
+import { POLICY } from '../domain/workflow-policy.js';
+import { archiveGuidance } from './archive.js';
 import { budgetStatus } from './usage-budget.js';
 import { observeRun } from './run-evidence.js';
 import { pilotView } from './pilot.js';
@@ -27,7 +30,7 @@ export async function start(root: string, repo: string, request: string, signal:
 export async function status(root: string, id?: string): Promise<unknown> {
   if (id && !RUN_ID.test(id)) throw new Error('invalid run identifier');
   const host = await hostConfig(); const state = await new GitLedger(host.controlRemote).read();
-  let usage: unknown;
+  let usage: Awaited<ReturnType<typeof budgetStatus>> | { available: false; reason: string };
   if (!id) { const runs = Object.values(state.runs); return { owners: state.owners, repositories: state.repositories, builder: state.builder, runs: runs.map(r => ({ id: r.id, host: r.host, state: r.state, repairs: r.repairs, activeMs: r.activeMs })), next: listSteps(runs.map(r => r.state)) }; }
   const run = state.runs[id];
   if (!run) return { error: 'unknown run', next: ['List the runs: aegean status', 'A run exists only after you run this in the project repository: aegean prepare --request FILE'] };
@@ -43,10 +46,13 @@ export async function status(root: string, id?: string): Promise<unknown> {
   // Before approval the notes can still change; after approval they are history.
   const review = local && run.state === 'spec-drafted' ? await localReview(local) : undefined;
   const baseline = run.schemaVersion === 2 ? await baselineText(dir, run.suite).catch(() => undefined) : undefined;
+  const blocked = run.state === 'paused' && 'tokens' in usage && pausedCallBlock(run.resumeState, usage, pilot?.budget.maxModelCalls ?? POLICY.maxModelCalls);
+  const recovery = blocked && 'tokens' in usage ? usage.tokens?.unknown && !usage.unresolved ? 'tokens' : 'cancel'
+    : run.state === 'merged' && local ? await archiveGuidance(dir).catch(() => 'review' as const) : undefined;
   const next = view.kind === 'unavailable' && !isTerminal(run.state)
     ? ['Check the local pilot record on the owner host before any further action.']
-    : nextSteps(run, { ...(pilot ? { pilotExpiresAt:pilot.expiresAt } : {}), ...(specification ? { specification } : {}), runFolder:dir });
-  return { ...run, usage, pilotState:view.kind,
+    : nextSteps(run, { ...(recovery ? { recovery } : {}), ...(pilot ? { pilotExpiresAt:pilot.expiresAt } : {}), ...(specification ? { specification } : {}), runFolder:dir });
+  return { ...run, usage, pilotState:view.kind, ...(blocked ? { blocked } : {}),
     ...(pilot ? { pilot: { expiresAt: new Date(pilot.expiresAt).toISOString(), budget: pilot.budget } } : {}),
     ...(specification ? { specification } : {}), ...(review ? { review } : {}), ...(baseline ? { baseline } : {}), next };
 }

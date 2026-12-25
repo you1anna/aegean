@@ -1122,3 +1122,14 @@ test('status retains the completion instructions when a cancelled run has an unr
     assert.match(status.next[0], /This run is complete/);
   } finally { await f.cleanup(); }
 });
+
+test('a blocked model call shows the recovery steps without a Continue menu', async () => {
+  const step = `aegean recover --run ${id} --confirm-stopped`;
+  const h = await harness([id], args => args[0] === 'doctor' ? readiness()
+    : args.length === 1 ? { runs: [{ id, host, state: 'paused' }] }
+    : { id, state: 'paused', blocked: 'unknown token usage', next: [step] });
+  try {
+    assert.ok(h.text().includes(step));
+    assert.ok(!h.commands().some(command => /^(resume|recover|cancel)/.test(command)));
+  } finally { await h.cleanup(); }
+});

@@ -20,7 +20,7 @@ import { approval, github, commandReceipt, publicationCommand, assertApprover } 
 import { verify, cleanupRetained, type Receipt } from '../adapters/verifier.js';
 import { requireSubscriptions } from './runtime.js';
 import { archiveMerged } from './archive.js';
-import { budgetedExecution, nextArchiveAttempt } from './usage-budget.js';
+import { budgetedExecution } from './usage-budget.js';
 import { observeRun, finalizeRunEvidence } from './run-evidence.js';
 import { pushExact } from '../adapters/git-effects.js';
 import { recordVerifierResource } from './verifier-recovery.js';
@@ -302,23 +302,8 @@ export async function publishCandidate(session: RunSession): Promise<typeof NEXT
 
 /** merged: archive the OpenSpec change on main after the human merge, then close the run's evidence. */
 export async function archiveRun(session: RunSession): Promise<void> {
-  const { root, id, dir, local, bins, signal } = session;
-  await session.authorization();
-  await session.assertOwned();
-  await candidateGitChecked(['fetch', 'origin', 'main'], { cwd: local.repo });
-  await candidateGitChecked(['merge-base', '--is-ancestor', session.run.mergeCommit!, 'origin/main'], { cwd: local.repo });
-  const limits = await session.authorization();
-  const timeout = Math.min(120_000, limits.remainingMs);
-  const archiveDeadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
-  const fence = async () => { await session.assertOwned(); if (archiveDeadline.aborted || limits.pilot && Date.now() >= limits.pilot.expiresAt) throw new Error('archive execution budget exhausted or pilot authorization expired'); };
-  const attempt = await nextArchiveAttempt(dir);
-  const archived = await budgetedExecution(dir, `archive-${attempt}`, timeout, async () => {
-    const started = Date.now();
-    try { return { code: 0, stdout: await archiveMerged(local.repo, dir, id, bins.openspec, fence, archiveDeadline), stderr: '', interrupted: false, durationMs: Date.now() - started }; }
-    catch (error) { return { code: 1, stdout: '', stderr: (error as Error).message, interrupted: archiveDeadline.aborted, durationMs: Date.now() - started }; }
-  });
-  if (archived.code !== 0 || archived.interrupted) throw new Error(archived.stderr || 'archive interrupted');
-  const archiveCommit = archived.stdout;
+  const { root, dir } = session;
+  const archiveCommit = await archiveMerged(session);
   await atomicJson(join(dir, 'archive.json'), { archiveCommit, implementationCommit: session.run.commit, spec: session.run.spec });
   await observeRun(root, dir, session.run, 'lifecycle', 'archive', 'pass', archiveCommit);
   await observeRun(root, dir, session.run, 'real-pilot', 'archive', 'pass', archiveCommit);

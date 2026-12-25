@@ -1,7 +1,7 @@
 import { STOP_REASONS, type Run } from './run.js';
 import { REVIEW_NOTES } from './scout.js';
 
-export interface StepFacts { pilotExpiresAt?: number; specification?: string; runFolder?: string }
+export interface StepFacts { recovery?: 'tokens' | 'archive' | 'cancel' | 'review' | 'delivery'; pilotExpiresAt?: number; specification?: string; runFolder?: string }
 type Guided = Pick<Run, 'id' | 'state'> & Partial<Pick<Run, 'reason' | 'publicationRef' | 'repairs'>>;
 
 /** The private file that holds the evidence for a stop by a check or a finding owner. */
@@ -17,6 +17,14 @@ export function nextSteps(run: Guided, facts: StepFacts = {}, now = Date.now()):
   const id = run.id, resume = `aegean resume --run ${id}`;
   if (facts.pilotExpiresAt !== undefined && facts.pilotExpiresAt <= now && !['cancelled', 'archived', 'escalated'].includes(run.state))
     return [`The pilot authorisation expired at ${new Date(facts.pilotExpiresAt).toISOString()}. It cannot be replaced.`, `Stop this run: aegean cancel --run ${id}`, 'Then, for new work, run in the project repository: aegean prepare --request FILE'];
+  if (facts.recovery === 'tokens' || facts.recovery === 'archive') return [
+    facts.recovery === 'tokens' ? 'Token use is unknown. Check that the coordinator and its child processes have stopped.' : 'Check that the archive and its child processes have stopped.',
+    `Only after that check, run: aegean recover --run ${id} --confirm-stopped`,
+    `Then check the result: aegean status --run ${id}`,
+  ];
+  if (facts.recovery === 'cancel') return [`No further model call is permitted. Stop this run: aegean cancel --run ${id}`];
+  if (facts.recovery === 'review') return ['Stop for operator review. Check the archive on main and the saved attempts.'];
+  if (facts.recovery === 'delivery') return [`Correct any reported fault, then check whether the archive reached main: ${resume}`];
   const folder = facts.specification ?? `openspec/changes/${id}/ in the run worktree`;
   switch (run.state) {
     case 'requested': return [

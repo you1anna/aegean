@@ -93,7 +93,11 @@ An interrupted call keeps its reservation, even if an earlier turn reported usag
 A revision, repair, release change or explicit resume cannot reset the charge.
 
 If usage remains unknown, inspect the private effect and accounting records.
-Use the documented recovery command only after process inspection. Do not edit the records or invent a refund.
-When reconciliation cannot prove usage, cancel the run rather than force another call.
+Follow the [recovery procedure](OPERATIONS.md#recover-a-run-after-a-provider-error). Do not edit the records.
+After a provider error, recovery can count tokens from a complete final report that identifies the requested model.
+Aegean keeps the charge and rejects the failed answer.
+A Claude error result can contain final counts. A failed Codex command needs a complete final turn.
+A missing model name, an incomplete turn or a host error after the Builder call leaves the count unknown.
+If the count stays unknown, cancel the run.
 
 Old runs retain their original policy and compatible release. Source updates do not update installed releases or acceptance evidence.
