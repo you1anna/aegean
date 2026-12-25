@@ -7,7 +7,7 @@ import { committedSpecDigest } from '../adapters/spec-artifact.js';
 import { treeDigest } from '../adapters/files.js';
 import { identityShape, readBoundedEvidenceFile, releaseIdentity } from '../adapters/acceptance-evidence.js';
 import { DECISION_ACTIONS, assertDecision, type HumanDecision } from '../adapters/human-decision.js';
-import { ApproverSchema, ReviewSchema, SuiteSchema, assertSupportedImage, type Project } from '../domain/config.js';
+import { ApproverSchema, ReviewSchema, SuiteSchema, MAX_SUITE_BYTES, assertSupportedImage, type Project } from '../domain/config.js';
 import { RUN_ID, REQUEST_MAX_BYTES, assertRunPolicy, type Run } from '../domain/run.js';
 import { digest } from '../domain/digest.js';
 import { ExecutionBudget } from '../domain/budgets.js';
@@ -83,7 +83,7 @@ export async function buildPublicationArtifact(root: string, dir: string, local:
   if (await candidateGitChecked(['rev-parse', 'HEAD'], { cwd: local.worktree }) !== run.commit || await candidateGitChecked(['status', '--porcelain', '--', '.', ':(exclude).aegean-tmp'], { cwd: local.worktree })) throw new Error('candidate changed after verification; revise before publication');
   const host = await hostConfig();
   if (host.host !== run.host) throw new Error('publication host differs from run ownership');
-  const suite = SuiteSchema.parse(JSON.parse((await readBoundedEvidenceFile(join(host.verifierCheckout, suiteRelativePath(run)), 2_000_000)).toString('utf8')));
+  const suite = SuiteSchema.parse(JSON.parse((await readBoundedEvidenceFile(join(host.verifierCheckout, suiteRelativePath(run)), MAX_SUITE_BYTES)).toString('utf8')));
   if (suite.spec !== run.spec || digest(JSON.stringify(suite)) !== run.suite) throw new Error('protected suite differs from verified identity');
   const receipt = JSON.parse((await readBoundedEvidenceFile(join(dir, 'repair-feedback.json'), 262_144)).toString('utf8')) as Record<string, unknown>;
   if (!receipt || digest(JSON.stringify(receipt)) !== run.receipt || receipt.schemaVersion !== 1 || receipt.commit !== run.commit || receipt.spec !== run.spec || receipt.suite !== run.suite || receipt.image !== spec.release.image || receipt.outcome !== 'pass' || receipt.failed !== 0 || receipt.retainedResources) throw new Error('verification receipt is stale, incomplete or has unresolved resources');

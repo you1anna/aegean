@@ -190,6 +190,11 @@ Unsupported controls stop execution.
 The coordinator owns host Git effects. It suppresses hooks and rejects executable filters, diff helpers and writable configuration includes.
 Environment overrides cannot change configuration between validation and execution. Candidate scripts never become trusted host helpers.
 
+Projects can share a verifier checkout. A lock in the Git common directory protects the index, commit and suite push across projects.
+The Auditor runs outside this lock. A second writer stops if the first still holds it.
+Aegean binds the push and any confirmation read to the [verified URL](OPERATIONS.md#private-suite-destination) with a temporary Git remote.
+An edit to `origin` after the check cannot redirect either command. The host must protect Git configuration and transport settings.
+
 ### Interruption and recovery
 
 The coordinator records resource intent before execution. Unknown cleanup retains ownership and blocks resume or permit release.

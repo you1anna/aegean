@@ -50,7 +50,7 @@ If the contract changes, the new revision needs your approval and new protected 
 This stage requires release acceptance or an authorised pilot with passing native prerequisites.
 See [supported use](README.md#supported-use).
 
-1. The test Auditor writes protected cases from the contract. It cannot see the implementation.
+1. Aegean checks the [private suite destination](OPERATIONS.md#private-suite-destination). The test Auditor writes protected cases from the contract. It cannot see the implementation.
 2. The verifier runs them on the base commit. If every case passes, the run stops before implementation.
 3. The Builder changes the candidate through a restricted tool bridge.
 4. The verifier checks allowed paths, public checks and protected cases.

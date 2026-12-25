@@ -8,7 +8,7 @@ import { sourceContext, scoutContext } from './model-context.js';
 import { parseDraft, draftFiles, reviewSummary } from '../domain/scout.js';
 import { nextSteps } from '../domain/next-steps.js';
 import { readBoundedEvidenceFile } from '../adapters/acceptance-evidence.js';
-import { SuiteSchema, ReviewSchema, type Project, type Suite } from '../domain/config.js';
+import { suiteRepository, SuiteSchema, ReviewSchema, type Project, type Suite } from '../domain/config.js';
 import { testAuditorPrompt, builderPrefix, reviewerPrompt, type BuilderRepair } from '../domain/prompts.js';
 import { builderFindings, findingCounts, publicRequirements, repairFeedback } from '../domain/feedback.js';
 import { ALLOWED_PATHS } from '../domain/allowed-paths.js';
@@ -22,7 +22,8 @@ import { requireSubscriptions } from './runtime.js';
 import { archiveMerged } from './archive.js';
 import { budgetedExecution, nextArchiveAttempt } from './usage-budget.js';
 import { observeRun, finalizeRunEvidence } from './run-evidence.js';
-import { pushExact } from '../adapters/git-effects.js';
+import { publishSuite } from '../adapters/suite-checkout.js';
+import { pushExact, suiteDestination } from '../adapters/git-effects.js';
 import { recordVerifierResource } from './verifier-recovery.js';
 import { committedSpecDigest } from '../adapters/spec-artifact.js';
 import { containedBuilder } from './builder.js';
@@ -121,8 +122,10 @@ export async function reviewSpecification(session: RunSession, drafted: Drafted 
 }
 
 /** spec-approved: the test Auditor writes the protected suite, which is pushed to the verifier checkout. */
-export async function stageTests(session: RunSession, suitePath: string): Promise<typeof NEXT | Done> {
+export async function stageTests(session: RunSession): Promise<typeof NEXT | Done> {
   const { id, dir, specDir, bins, host, signal } = session;
+  const repository = suiteRepository(host.controlRemote, session.run.repository);
+  await suiteDestination(host.verifierCheckout, repository, signal);
   const contract = await readFile(join(specDir, 'specs/contract/spec.md'), 'utf8');
   const requirements = publicRequirements(contract);
   const timeout = Math.max(1, Math.min(900000, POLICY.activeTimeoutMs - session.run.activeMs));
@@ -135,16 +138,10 @@ export async function stageTests(session: RunSession, suitePath: string): Promis
   if (!result) return { result: { run: session.run } };
   const suite = result.value;
   if (suite.spec !== session.run.spec) throw new Error('Auditor returned stale specification');
-  try { if (digest(JSON.stringify(await readJson(suitePath))) !== digest(JSON.stringify(suite))) throw new Error('existing protected suite differs from durable Auditor result'); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
-  const relativeSuite = suiteRelativePath(session.run);
-  const dirty = await candidateGit(['status', '--porcelain', '--untracked-files=all'], { cwd: host.verifierCheckout });
-  if (dirty.code !== 0 || dirty.stdout.split('\n').filter(Boolean).some(line => line.slice(3) !== relativeSuite)) throw new Error('verifier checkout has unrelated changes; preserve them before resuming');
-  if (await candidateGitChecked(['branch', '--show-current'], { cwd: host.verifierCheckout }) !== 'main') throw new Error('verifier checkout must be on main');
-  await atomicJson(suitePath, suite); await candidateGitChecked(['add', '--', relativeSuite], { cwd: host.verifierCheckout });
-  const changed = await candidateGit(['diff', '--cached', '--quiet'], { cwd: host.verifierCheckout });
-  if (changed.code === 1) await candidateGitChecked(['commit', '-m', `acceptance suite for ${id}`], { cwd: host.verifierCheckout });
-  else if (changed.code !== 0) throw new Error('cannot inspect staged protected suite');
-  await session.assertOwned(); await pushExact(host.verifierCheckout, 'main', await candidateGitChecked(['rev-parse', 'HEAD'], { cwd: host.verifierCheckout }), signal);
+  await publishSuite({
+    checkout: host.verifierCheckout, repository, relative: suiteRelativePath(session.run), run: id, suite, signal,
+    assertOwned: () => session.assertOwned(),
+  });
   await session.update(nowEvent('stage-tests', { suite: digest(JSON.stringify(suite)), spec: session.run.spec, activeMs: result.durationMs }));
   return NEXT;
 }
