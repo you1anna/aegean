@@ -23,12 +23,26 @@ if (tool === 'git') {
   }
 
   if (args.includes('get-url') && args.at(-1) === 'origin') {
+    if (process.cwd() === fs.realpathSync(config.verifier)) {
+      // Only transport uses the fixture's global file mappings. Keep checkout rewrites and exact URL lines.
+      const result = cp.spawnSync(config.git, args, { stdio:'inherit', env:{ ...process.env, GIT_CONFIG_GLOBAL:'/dev/null' } });
+      process.exit(result.status ?? 1);
+    }
     const push = args.includes('--push') ? cp.spawnSync(config.git, ['config', '--get-all', 'remote.origin.pushurl'], {cwd:process.cwd(),encoding:'utf8'}) : undefined;
     output(push?.status === 0 ? push.stdout.trim() : git(['config', '--get-all', 'remote.origin.url'], process.cwd())); process.exit(0);
+  }
+  if (args.includes('ls-remote') && process.cwd() === fs.realpathSync(config.verifier)) {
+    log({ effect: 'confirm-suite' });
+    if (scenario.switchAtConfirmation) git(['remote', 'set-url', 'origin', scenario.switchAtConfirmation]);
   }
   if (args.includes('push')) {
     const kind = args.some(a => a.endsWith(':refs/heads/control')) ? 'control' : process.cwd() === fs.realpathSync(config.verifier) ? 'suite' : args.some(a => a.endsWith(':refs/heads/main')) ? 'archive' : 'candidate';
     log({ effect: 'push', kind });
+    if (kind === 'suite' && scenario.interruptSuitePush) {
+      process.kill(process.ppid, 'SIGINT');
+      fail('synthetic push interrupted');
+    }
+    if (kind === 'suite' && scenario.switchAtPush) git(['remote', 'set-url', 'origin', scenario.switchAtPush]);
     if (scenario.pushBefore === kind && once('before-' + kind)) fail('synthetic push rejected before delivery');
     const result = cp.spawnSync(config.git, args, { stdio: 'inherit' });
     if (result.status === 0 && scenario.pushAfter === kind && once('after-' + kind)) fail('synthetic response lost after delivery');
@@ -45,6 +59,7 @@ if (tool === 'claude' || tool === 'codex') {
   const model = args[args.indexOf('--model')+1];
   const usage = { input_tokens:10, output_tokens:5, cache_read_input_tokens:0, cache_creation_input_tokens:0 };
   log({ role, model, effort: tool === 'claude' ? args[args.indexOf('--effort')+1] : args.find(value => value.startsWith('model_reasoning_effort=')), ...(role === 'builder' || role === 'auditor-review' || role.startsWith('define-') ? { prompt } : {}), ...(scenario.hangRole === role ? { pid: process.pid } : {}) });
+  if (role === 'auditor-tests' && scenario.switchAfterAudit) git(['remote', 'set-url', 'origin', scenario.switchAfterAudit], config.verifier);
   if (scenario.quotaRole === role) { output({ type: tool === 'claude' ? 'result' : 'turn.completed', model, usage }); fail('synthetic subscription quota exhausted'); }
   if (scenario.hangRole === role) { setInterval(() => {}, 1000); }
   else if (role === 'builder') {

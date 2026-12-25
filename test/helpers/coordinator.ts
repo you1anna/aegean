@@ -15,8 +15,8 @@ export async function fixture(options: { approvalMode?: 'local' | 'github-commen
   const control = join(dir, 'control.git'); const remote = join(dir, 'project.git'); const bin = join(home, 'bin');
   for (const p of [home, root, repo, verifier, bin, join(root,'bin'), join(root,'tools/node_modules/.bin'), join(home,'.local/state/aegean')]) await mkdir(p,{recursive:true});
   const git = await checked('/usr/bin/which', ['git']);
-  const env = { PATH:bin + ':' + process.env.PATH, HOME:home, TMPDIR:dir, GIT_CONFIG_NOSYSTEM:'1', LANG:'en_US.UTF-8' };
-  await writeFile(join(home,'.gitconfig'), `[user]\n name = Fixture\n email = fixture@localhost\n[url "${control}"]\n insteadOf = git@github.com:fixture/verifier.git\n[url "${remote}"]\n insteadOf = git@github.com:fixture/project.git\n`);
+  const env = { PATH:bin + ':' + process.env.PATH, HOME:home, TMPDIR:dir, GIT_CONFIG_NOSYSTEM:'1', GIT_ALLOW_PROTOCOL:'file', LANG:'en_US.UTF-8' };
+  await writeFile(join(home,'.gitconfig'), `[user]\n name = Fixture\n email = fixture@localhost\n[url "${control}"]\n insteadOf = git@github.com:fixture/verifier.git\n insteadOf = https://github.com/fixture/verifier.git\n insteadOf = https://github.com/fixture/verifier\n[url "${remote}"]\n insteadOf = git@github.com:fixture/project.git\n`);
   await writeFile(join(home,'fixture.json'), JSON.stringify({git,control,verifier,remote}));
   await writeFile(join(home,'scenario.json'), '{}');
   await cp('dist/src',join(root,'dist/src'),{recursive:true}); await cp('dist/scripts',join(root,'dist/scripts'),{recursive:true}); await cp('package.json',join(root,'package.json'));

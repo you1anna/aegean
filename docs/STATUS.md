@@ -15,6 +15,7 @@ This summary separates source behaviour from live evidence. Dated entries below 
 | Pilot windows | This source adds a time limit and a fixed number of slots for new requests. A live trial remains open. | [Window procedure](OPERATIONS.md#pilot-windows) and [synthetic tests](../test/pilot-window.test.ts). |
 | Specification review | Real drafts reached human review on the primary host. A read-only review page and a new summary screen have synthetic checks only. | [Pilot notes](PILOT-NOTES.md) and [recorded checks](#specification-review-page-pr-7). |
 | Build, verification and review | Synthetic tests exercise these stages. A complete live run through merge and archive remains outstanding. | [Test coverage](TESTING.md#what-the-tests-cover) and dated source results below. |
+| Private suite push | Synthetic tests cover the destination check and recovery. A live push remains unverified. | [Destination check](OPERATIONS.md#private-suite-destination) and [test coverage](TESTING.md#what-the-tests-cover). |
 | Isolation | The VM design replaces a host process boundary that failed containment. Each release needs native qualification. | [Execution boundaries](ARCHITECTURE.md#execution-boundaries) and [acceptance](ACCEPTANCE.md). |
 | Installed release | A source merge does not update either host. Inspect the installed identity before use. | [Source and installed versions](ENGINEERING.md#source-and-installed-versions). |
 | Secondary Mac | Installation and acceptance remain unverified in these records. | [Acceptance contract](ACCEPTANCE.md). |

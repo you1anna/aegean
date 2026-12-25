@@ -196,7 +196,7 @@ from results. It shows up to 200 items of a list; the JSON form has all of them.
 Start from the [project example](../examples/aegean.json) and [pilot limits example](../examples/pilot-limits.json).
 Replace the example repository, approver ID, commands and task scope with reviewed values for your project.
 The sample token allowances are examples, not measured estimates for your task.
-Keep credentials, prompts, private suites and run records outside Git.
+Keep credentials, prompts and run records outside Git. Keep protected suites out of project repositories.
 
 A pilot limits file contains `schemaVersion`, `expiresInMinutes`, `maxModelCalls`, `activeMinutes`, `maxRepairs` and `maxRevisions`.
 Unknown fields and mixed file/individual flags are rejected. Expiry cannot exceed 24 hours.
@@ -213,8 +213,9 @@ Token allowances remain in the project's `modelExecution.budget`. Strict token c
 
 ### Host configuration
 
-Clone `OWNER/CONTROL_REPO` privately, outside candidate workspaces. Replace
-the example paths with reviewed absolute paths:
+Use a private GitHub repository for the control ledger and protected suites.
+Clone it outside candidate workspaces. Use that clone as the verifier checkout.
+Use the same owner and repository name for the control remote. Replace the example paths with reviewed absolute paths.
 
 ```sh
 aegean configure \
@@ -678,11 +679,25 @@ If a grant check fails during archive, correct the fault and use `resume` to ret
 If the check fails during recovery, Aegean records unknown evidence and can release the permit.
 A missing or expired grant produces unknown evidence.
 
+### Private suite destination
+
+Keep the [control repository](#host-configuration) private. Aegean checks its name against the host configuration.
+It does not check GitHub visibility or detect a replacement repository with the same name.
+
+Use a clean verifier checkout on `main`. Give `origin` a single fetch URL and the same push URL.
+Use the exact owner and repository name from the control remote, including letter case.
+Aegean accepts `git@github.com:OWNER/REPO.git`, `https://github.com/OWNER/REPO.git` or `https://github.com/OWNER/REPO`.
+Remove any Git rewrite that changes this destination. Do not use the project repository as the verifier.
+
+Aegean repeats the check before it writes the suite and before it pushes the commit to `main`.
+If a check fails, follow [suite recovery](#recover-a-suite-push). The Builder cannot start until Aegean confirms the push.
+
 ### Verification and publication
 
 The Auditor creates protected tests before the Builder writes code. Verification
 and a fresh independent review must pass before publication approval.
 
+Before the test Auditor starts, Aegean checks the [suite destination](#private-suite-destination).
 Before the first build, the verifier runs the protected tests once on the unchanged base commit.
 The run folder records the result in `baseline.json`. `aegean status --run ID` shows it in the `baseline` field,
 and the publication summary repeats it. A requirement whose tests already passed on the base commit has no evidence that the change works.
@@ -806,6 +821,21 @@ resource records to force progress.
 | Uncertain push result | Read the remote revision and event IDs before a retry. A lost response does not prove the action failed. |
 | Another host owns the run | Stop. Recovery or transfer requires an operator decision; no timeout permits takeover. |
 | Dependency drift | Reinstall from the reviewed manifest and repeat acceptance. |
+
+### Recover a suite push
+
+1. If the verifier checkout is locked, wait for the other writer to finish.
+   If the writer stopped, inspect `suite-lock/owner.json` in the verifier's Git common directory.
+   Confirm that the owner and its Git and SSH children stopped before you remove that lock.
+   If the owner is uncertain, stop for manual inspection. Run recovery does not clear this lock.
+2. Check the [private suite destination](#private-suite-destination) and the checkout for unrelated changes.
+   Preserve the saved suite and local commits. Never force a push.
+3. After you verify the destination, run `git fetch origin` in the verifier checkout before you compare `main` with `origin/main`.
+   The suite push uses a temporary remote name, so `origin/main` can be stale.
+   A later push from the same checkout can include an earlier unconfirmed commit.
+   If the branches diverge, stop for manual review.
+4. Inspect the run status. If the run remains at `spec-approved`, correct the fault and resume.
+   A retry without a pause reuses the saved Auditor result. A separate pause during a model call can require cancellation.
 
 ### Process crash or retained lock
 

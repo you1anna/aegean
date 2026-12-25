@@ -3,11 +3,12 @@ import { constants, type Stats } from 'node:fs';
 import { basename, dirname, join, resolve, relative, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { digest } from '../domain/digest.js';
+export const jsonFileText = (data: unknown): string => JSON.stringify(data, null, 2) + '\n';
 export async function atomicJson(path: string, data: unknown): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const temp = `${path}.${randomUUID()}.tmp`;
   const f = await open(temp, 'wx', 0o600);
-  try { await f.writeFile(JSON.stringify(data, null, 2) + '\n'); await f.sync(); } finally { await f.close(); }
+  try { await f.writeFile(jsonFileText(data)); await f.sync(); } finally { await f.close(); }
   await rename(temp, path);
   const dir = await open(dirname(path), 'r'); try { await dir.sync(); } finally { await dir.close(); }
 }

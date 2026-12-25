@@ -11,9 +11,10 @@ import { z } from 'zod';
 import toolchain from '../../toolchain.json' with { type: 'json' };
 import packageInfo from '../../package.json' with { type: 'json' };
 import { acceptedRelease, acceptedPrerequisites } from '../adapters/acceptance.js';
+import { CONTROL_REMOTE } from '../domain/config.js';
 import { executionLock } from '../adapters/run-lock.js';
 export const stateRoot = () => join(homedir(), '.local/state/aegean');
-export const HostSchema = z.object({ schemaVersion: z.literal(1), host: z.string().uuid(), controlRemote: z.string().regex(/^(git@github\.com:|https:\/\/github\.com\/)[\w.-]+\/[\w.-]+\.git$/), verifierCheckout: z.string().startsWith('/'), image: z.string().regex(/^[\w./:-]+@sha256:[a-f0-9]{64}$/).optional(), excludedRoots: z.array(z.string().startsWith('/')).min(1).optional(), billingConfirmed: z.boolean() }).strict();
+export const HostSchema = z.object({ schemaVersion: z.literal(1), host: z.string().uuid(), controlRemote: z.string().regex(CONTROL_REMOTE), verifierCheckout: z.string().startsWith('/'), image: z.string().regex(/^[\w./:-]+@sha256:[a-f0-9]{64}$/).optional(), excludedRoots: z.array(z.string().startsWith('/')).min(1).optional(), billingConfirmed: z.boolean() }).strict();
 export type HostConfig = z.infer<typeof HostSchema>;
 export async function hostConfig(): Promise<HostConfig> {
   return HostSchema.parse(await readJson(join(stateRoot(), 'settings.json')));

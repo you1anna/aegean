@@ -113,7 +113,7 @@ async function advance(session: RunSession): Promise<unknown> {
   if (['spec-approved', 'tests-staged', 'repair', 'building', 'reviewing'].includes(session.run.state)) await requireSubscriptions(root);
   const suitePath = join(host.verifierCheckout, suiteRelativePath(session.run));
   if (session.run.state === 'spec-approved') {
-    const outcome = await stageTests(session, suitePath);
+    const outcome = await stageTests(session);
     if (outcome !== NEXT) return outcome.result;
   }
   while (BUILD_LOOP.includes(session.run.state)) {
